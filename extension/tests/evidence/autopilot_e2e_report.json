@@ -1,5 +1,5 @@
 {
-  "when": "2026-12-28T14:45:13.370Z",
+  "when": "2026-12-28T23:02:46.516Z",
   "adapterId": "claude",
   "summary": {
     "total": 25,
@@ -60,12 +60,12 @@
     {
       "name": "E3: idempotency entry persisted in chrome.storage.local (state=done)",
       "pass": true,
-      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798469089727,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798469093244,\"lastError\":\"\",\"nextAt\":0,\"roomId\":\"room_e2e\",\"state\":\"done\"}"
+      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798498942678,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798498946191,\"lastError\":\"\",\"nextAt\":0,\"roomId\":\"room_e2e\",\"state\":\"done\"}"
     },
     {
       "name": "E3: live state shows last answer result",
       "pass": true,
-      "detail": "{\"at\":1798469093244,\"code\":\"answered\",\"handle\":\"helper-one\",\"ok\":true,\"taskId\":\"t_e2e1\",\"text\":\"답을 방에 등록했습니다.\"}"
+      "detail": "{\"at\":1798498946191,\"code\":\"answered\",\"handle\":\"helper-one\",\"ok\":true,\"taskId\":\"t_e2e1\",\"text\":\"답을 방에 등록했습니다.\"}"
     },
     {
       "name": "E4: re-queued carried task → 0 extra carries, 0 extra answers, 0 extra tab submits",
@@ -80,7 +80,7 @@
     {
       "name": "E5: limit alert recorded",
       "pass": true,
-      "detail": "[{\"at\":1798469105082,\"code\":\"usage_limit\",\"handle\":\"helper-one\",\"kind\":\"limit\",\"site\":\"claude\",\"text\":\"@helper-one 사용 한도 감지 — 서버가 다음 AI로 인계를 시도합니다. 약 2시간 후 이 사이트를 다시 씁니다.\",\"until\":1798476310079}]"
+      "detail": "[{\"at\":1798498958022,\"code\":\"usage_limit\",\"handle\":\"helper-one\",\"kind\":\"limit\",\"site\":\"claude\",\"text\":\"@helper-one 사용 한도 감지 — 서버가 다음 AI로 인계를 시도합니다. 약 2시간 후 이 사이트를 다시 씁니다.\",\"until\":1798506163019}]"
     },
     {
       "name": "E5: site cooldown set (~2h from \"Try again in 2 hours\")",
@@ -105,7 +105,7 @@
     {
       "name": "E6: in-flight tab job cancelled → carried entry state=cancelled",
       "pass": true,
-      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798469110091,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798469110500,\"lastError\":\"cancelled\",\"nextAt\":0,\"roomId\":\"room_e2e\",\"state\":\"cancelled\"}"
+      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798498963031,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798498963439,\"lastError\":\"cancelled\",\"nextAt\":0,\"roomId\":\"room_e2e\",\"state\":\"cancelled\"}"
     },
     {
       "name": "E6: cancelled task never reached /answer",
@@ -115,7 +115,7 @@
     {
       "name": "E6: stop alert recorded + schedule cleared",
       "pass": true,
-      "detail": "[{\"at\":1798469110249,\"code\":\"kill_switch\",\"kind\":\"stopped\",\"text\":\"즉시 중지됨 — 예약된 확인과 재시도가 모두 멈췄습니다.\"}]"
+      "detail": "[{\"at\":1798498963181,\"code\":\"kill_switch\",\"kind\":\"stopped\",\"text\":\"즉시 중지됨 — 예약된 확인과 재시도가 모두 멈췄습니다.\"}]"
     },
     {
       "name": "E7: signed-out session → phase SIGNED_OUT + login alert",

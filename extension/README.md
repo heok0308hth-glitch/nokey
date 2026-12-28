@@ -20,8 +20,11 @@ every site-specific selector, limit regex and login regex lives in `adapters/reg
 
 1. Open `chrome://extensions`, turn on **Developer mode**.
 2. **Load unpacked** → pick this `extension/` folder.
-3. Pin **NOKEY Assist** → open it → enter your NOKEY address (`https://…workers.dev`) → **Connect**.
-   Chrome asks for access to that one address (stored as an optional host permission).
+3. Pin **NOKEY Assist** → open it. The NOKEY address field is pre-filled with the live server
+   (`https://nokey.sealnote.workers.dev`); press **Connect**. Chrome asks for access to that one
+   address (stored as an optional host permission). To use another server, type its address in the
+   same field first. If this browser already granted access to the live server, the popup connects
+   to it straight away without showing the setup form.
 4. (Manual) Open a NOKEY room in the same browser, then open the popup again — manual tasks appear under
    **Manual helper**.
 5. (Auto-Pilot)

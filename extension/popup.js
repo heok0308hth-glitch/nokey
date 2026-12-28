@@ -3,6 +3,7 @@
 const Core = globalThis.NokeyCore, AP = globalThis.NokeyAutoPilot;
 const ko = (navigator.language || '').startsWith('ko'), T = (k, e) => (ko ? k : e), $ = (i) => document.getElementById(i);
 const say = (s) => { $('msg').textContent = s; };
+const DEFAULT_ORIGIN = 'https://nokey.sealnote.workers.dev';
 const el = (t, p = {}, ...c) => { const e = Object.assign(document.createElement(t), p); e.append(...c); return e; };
 
 let origin = '', registry = null, me = null, meRooms = [], snapshots = [];
@@ -223,6 +224,13 @@ function renderManual() {
 async function load() {
   const got = await chrome.storage.local.get([K.origin, K.enabled, K.roomId, K.bindings, K.state]);
   origin = String(got[K.origin] || '').replace(/\/+$/, ''); state = got[K.state] || state;
+  if (!origin) {
+    // Default server: if this browser already allowed it, connect straight away; otherwise keep the address pre-filled for one click.
+    let granted = false;
+    try { granted = await chrome.permissions.contains({ origins: [DEFAULT_ORIGIN + '/*'] }); } catch { granted = false; }
+    if (granted) { origin = DEFAULT_ORIGIN; await chrome.storage.local.set({ [K.origin]: DEFAULT_ORIGIN }); }
+    else $('origin').value = DEFAULT_ORIGIN;
+  }
   $('setup').hidden = !!origin; $('reset').hidden = !origin; $('app').hidden = !origin;
   if (!origin) return;
   await loadRegistry();

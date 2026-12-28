@@ -23,6 +23,7 @@ const AP = globalThis.NokeyAutoPilot;
 
 const ALARM = 'nokey-autopilot-tick';
 const DEFAULT_POLL_MS = 5000;
+const DEFAULT_ORIGIN = 'https://nokey.sealnote.workers.dev';
 const K = {
   origin: 'origin',
   enabled: 'autopilot.enabled',
@@ -146,7 +147,7 @@ async function loadRegistry() {
 async function loadAll() {
   await loadRegistry();
   const got = await chrome.storage.local.get([K.origin, K.enabled, K.roomId, K.bindings, K.carried, K.cooldown, K.alerts, K.logs, K.healed, K.overrides, K.state]);
-  origin = String(got[K.origin] || '').replace(/\/+$/, '');
+  origin = String(got[K.origin] || DEFAULT_ORIGIN).replace(/\/+$/, '');
   enabled = got[K.enabled] === true;
   roomId = typeof got[K.roomId] === 'string' && got[K.roomId] ? got[K.roomId] : 'auto';
   bindings = AP.sanitizeBindings(got[K.bindings] || {});
@@ -168,7 +169,7 @@ async function loadAll() {
 async function loadCfg() {
   await init();
   const got = await chrome.storage.local.get([K.origin, K.enabled, K.roomId, K.bindings, K.carried, K.cooldown, K.alerts, K.logs, K.healed, K.overrides]);
-  origin = String(got[K.origin] || '').replace(/\/+$/, '');
+  origin = String(got[K.origin] || DEFAULT_ORIGIN).replace(/\/+$/, '');
   enabled = got[K.enabled] === true;
   roomId = typeof got[K.roomId] === 'string' && got[K.roomId] ? got[K.roomId] : 'auto';
   bindings = AP.sanitizeBindings(got[K.bindings] || {});
