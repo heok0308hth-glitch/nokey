@@ -10,5 +10,5 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "User", "Gate"] }],
   // 자동 요청 기록은 주소를 통째로 남긴다. MCP 주소에는 토큰이 들어 있으므로 끈다. 서버가 직접 쓰는 기록만 남는다.
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },
-  "vars": { "OPERATOR_NAME": "", "CONTACT_EMAIL": "" }
+  "vars": { "OPERATOR_NAME": "NOKEY", "CONTACT_EMAIL": "thheo0308@naver.com" }
 }
