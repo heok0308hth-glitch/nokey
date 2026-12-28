@@ -1,0 +1,51 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>NOKEY Assist</title><link rel="stylesheet" href="popup.css"></head><body>
+<header><b>NOKEY Assist</b><button id="reset" hidden></button></header>
+
+<form id="setup" hidden>
+  <label><span id="l1"></span><input id="origin" type="url" placeholder="https://nokey.example.workers.dev" required></label>
+  <button class="pri" id="save"></button>
+  <p class="sub" id="l2"></p>
+</form>
+
+<section id="app" hidden>
+  <section id="pilot" class="card">
+    <div class="pilot-head">
+      <div class="pilot-title"><b id="apTitle"></b> <span id="apPhase" class="badge" data-phase="OFF">OFF</span></div>
+      <button id="apToggle" class="pri"></button>
+    </div>
+    <p class="sub" id="apDetail"></p>
+    <button id="apStop" class="stop" hidden></button>
+    <div class="row" id="apTools">
+      <button id="apNow"></button>
+      <button id="apRetry" hidden></button>
+      <button id="apCooldown" hidden></button>
+      <button id="apClearAlerts" hidden></button>
+    </div>
+    <div id="apAlerts"></div>
+    <div id="apQueue"></div>
+
+    <details id="apSettings">
+      <summary id="apSettingsSum"></summary>
+      <label class="field"><span id="apRoomLbl"></span>
+        <select id="apRoom"></select>
+      </label>
+      <p class="sub" id="apBindHint"></p>
+      <div id="apBindList"></div>
+      <div id="apSites"></div>
+    </details>
+    <details id="apLogWrap">
+      <summary id="apLogSum"></summary>
+      <ul id="apLog"></ul>
+    </details>
+  </section>
+
+  <h2 id="manualTitle" class="sec"></h2>
+  <main id="list"></main>
+</section>
+
+<p id="msg" role="status"></p>
+<script src="lib/core.js"></script>
+<script src="lib/autopilot.js"></script>
+<script src="popup.js"></script>
+</body></html>

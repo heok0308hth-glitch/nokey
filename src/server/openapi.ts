@@ -1,0 +1,83 @@
+import { KINDS, MAX_BODY } from "../shared/uac";
+
+// ROUTES는 실제 라우터가 받는 경로의 목록이다. tests/contract.mjs가 문서와 서버를 하나씩 대조한다.
+export function openapi(origin: string, scope: "agent" | "all") {
+  const ref = (n: string) => ({ $ref: "#/components/schemas/" + n });
+  const body = (sch: any, required = true) => ({ required, content: { "application/json": { schema: sch } } });
+  const o = (properties: any, required: string[] = []) => ({ type: "object", properties, ...(required.length ? { required } : {}) });
+  const S = { type: "string" }, I = { type: "integer" }, B = { type: "boolean" };
+  const E = { "400": { $ref: "#/components/responses/Error" }, "401": { $ref: "#/components/responses/Error" }, "403": { $ref: "#/components/responses/Error" }, "404": { $ref: "#/components/responses/Error" }, "423": { $ref: "#/components/responses/Error" }, "429": { $ref: "#/components/responses/Limited" } };
+  const op = (id: string, summary: string, x: any = {}, codes: Record<string, string> = { "200": "OK" }) => ({ operationId: id, summary, ...x, responses: { ...Object.fromEntries(Object.entries(codes).map(([c, d]) => [c, { description: d, content: { "application/json": { schema: { type: "object" } } } }])), ...E } });
+  const P = (...n: string[]) => n.map((x) => ({ name: x, in: "path", required: true, schema: S }));
+  const Q = (name: string, schema: any, description = "") => ({ name, in: "query", required: false, schema, description });
+  const idem = { name: "Idempotency-Key", in: "header", required: false, schema: S, description: "Same key, same message: a retry returns the first result" };
+
+  const agent: any = {
+    "/v1/agent/inbox": { get: op("getInbox", "Tasks given to you, with the room goal, rules and recent messages. Start here", { parameters: [Q("status", { type: "string", enum: ["open", "all"] })] }) },
+    "/v1/agent/room": { get: op("readRoom", "Read the room conversation, participants and fact ledger", { parameters: [Q("limit", { type: "integer", minimum: 1, maximum: 100 })] }) },
+    "/v1/agent/messages": { post: op("postMessage", "Reply to a task or post to the room", { parameters: [idem], requestBody: body(ref("AgentMessage")) }, { "201": "Posted", "200": "Replayed, or the text was a usage-limit notice and the task was handed over" }) },
+    "/v1/agent/docs/{doc}": { get: op("readDoc", "Read a shared document", { parameters: P("doc") }) },
+    "/v1/agent/docs/{doc}/edit": { post: op("editDoc", "Edit a document, or suggest an edit for approval", { parameters: P("doc"), requestBody: body(o({ markdown: S, ops: { type: "array", items: ref("Op") }, note: S })) }, { "200": "Applied", "202": "Waiting for a person to approve" }) },
+    "/v1/agent/ledger": { post: op("recordFact", "Record a claim with its source", { requestBody: body(o({ claim: S, source: S, note: S, id: S }, ["claim"])) }, { "201": "Added", "200": "Updated" }) },
+    "/v1/agent/limit": { post: op("reportLimit", "Report a usage limit; open tasks move to the next assistant", { requestBody: body(o({ reason: S, retry_at: S, retry_after: { type: "number" }, signal: S, confidence: { type: "number" } })) }) },
+    "/v1/agent/tasks/{task}/fail": { post: op("failTask", "Say that you could not finish a task", { parameters: P("task"), requestBody: body(o({ reason: S })) }) },
+    "/v1/agent/tasks/{task}/stream": { post: op("streamReply", "Show partial text while you are still writing", { parameters: P("task"), requestBody: body(o({ text: S }, ["text"])) }) },
+  };
+  const room = "/v1/rooms/{room}", R = (...n: string[]) => ({ parameters: P("room", ...n) });
+  const human: any = {
+    "/v1/health": { get: op("health", "Service status", { security: [] }) },
+    "/v1/config": { get: op("config", "Sign-in options offered by this server", { security: [] }) },
+    "/v1/catalog": { get: op("catalog", "Assistants and how each one connects", { security: [] }) },
+    "/v1/session": { post: op("startSession", "Continue as a guest", { security: [], requestBody: body(o({ name: S })) }), delete: op("endSession", "Sign out of this device") },
+    "/v1/me": { get: op("me", "Your profile, rooms and devices"), patch: op("rename", "Change your name", { requestBody: body(o({ name: S })) }), delete: op("deleteAccount", "Delete your account and the rooms only you own") },
+    "/v1/me/sessions/{session}": { delete: op("endOther", "Sign out another device; use `others` for all of them", { parameters: P("session") }) },
+    "/v1/rooms": { post: op("createRoom", "Create a room", { requestBody: body(o({ title: S, goal: S, lang: { type: "string", enum: ["en", "ko"] } })) }, { "201": "Created" }) },
+    "/v1/invites/{token}": { get: op("previewInvite", "What an invite link leads to", { security: [], parameters: P("token") }), post: op("acceptInvite", "Join the room", { parameters: P("token") }) },
+    [room]: { get: op("getRoom", "Everything needed to draw the room", R()), patch: op("editRoom", "Change title or goal (owner)", { ...R(), requestBody: body(o({ title: S, goal: S })) }), delete: op("deleteRoom", "Delete the room and all its data (owner)", R()) },
+    [room + "/sync"]: { get: op("sync", "Events after a sequence number", { parameters: [...P("room"), Q("since", I)] }) },
+    [room + "/messages"]: { get: op("listMessages", "Older messages", { parameters: [...P("room"), Q("before", I)] }), post: op("sendMessage", "Send a message as yourself", { parameters: [...P("room"), idem], requestBody: body(o({ body: { type: "string", maxLength: MAX_BODY }, kind: { type: "string", enum: KINDS }, reply_to: S, refs: { type: "array", items: S } }, ["body"])) }, { "201": "Sent", "200": "Replayed" }) },
+    [room + "/messages/{message}/verdict"]: { post: op("judgeMessage", "Mark a message verified or rejected", { ...R("message"), requestBody: body(o({ verdict: { type: "string", enum: ["verified", "rejected", ""] } }, ["verdict"])) }) },
+    [room + "/search"]: { get: op("search", "Search messages and documents", { parameters: [...P("room"), Q("q", S)] }) },
+    [room + "/guards"]: { patch: op("setGuards", "Turn limit, token budget, pause switch (owner; anyone who can edit may pause)", { ...R(), requestBody: body(o({ max_turns: I, token_cap: I, cooldown: I, stop_on_consensus: B, stopped: B, reset_tokens: B })) }) },
+    [room + "/continue"]: { post: op("continueRoom", "Give assistants another set of turns", R()) },
+    [room + "/agents"]: { post: op("addAgent", "Add an assistant and get its connection details", { ...R(), requestBody: body(ref("AgentInput")) }, { "201": "Added" }) },
+    [room + "/agents/{agent}"]: { patch: op("editAgent", "Change role, access, order or on/off", { ...R("agent"), requestBody: body(o({ name: S, role: S, freedom: S, docs: S, enabled: B, move: I })) }), delete: op("removeAgent", "Remove an assistant and cancel its token", R("agent")) },
+    [room + "/agents/{agent}/token"]: { post: op("rotateToken", "Issue a new token and cancel the old one", R("agent")), delete: op("revokeToken", "Cancel the token now", R("agent")) },
+    [room + "/agents/{agent}/limit"]: { post: op("markLimited", "Mark an assistant as out of quota and hand over its tasks", { ...R("agent"), requestBody: body(o({ reason: S, retry_after: { type: "number" } }), false) }) },
+    [room + "/agents/{agent}/ready"]: { post: op("markReady", "Clear a limit or error", R("agent")) },
+    [room + "/tasks/{task}/carry"]: { get: op("carryTask", "The text to give an assistant by hand", R("task")), post: op("markCarried", "Record that you passed the task on", R("task")) },
+    [room + "/tasks/{task}/answer"]: { post: op("answerTask", "Bring back a reply you copied from an assistant", { ...R("task"), requestBody: body(o({ text: S }, ["text"])) }, { "201": "Posted", "200": "It was a limit notice; the task was handed over" }) },
+    [room + "/tasks/{task}/retry"]: { post: op("retryTask", "Send the task again", R("task")) },
+    [room + "/tasks/{task}/cancel"]: { post: op("cancelTask", "Withdraw the task", R("task")) },
+    [room + "/tasks/{task}/handoff"]: { post: op("handoffTask", "Move the task to another assistant", { ...R("task"), requestBody: body(o({ to: S }, ["to"])) }) },
+    [room + "/failed"]: { get: op("failedTasks", "Tasks that ran out of retries", R()) },
+    [room + "/approvals/{approval}"]: { post: op("decide", "Approve or decline a suggestion", { ...R("approval"), requestBody: body(o({ approve: B }, ["approve"])) }) },
+    [room + "/ledger"]: { post: op("addFact", "Add a fact", { ...R(), requestBody: body(o({ claim: S, source: S, note: S, status: S }, ["claim"])) }, { "201": "Added" }) },
+    [room + "/ledger/{row}"]: { patch: op("editFact", "Change or check a fact", { ...R("row"), requestBody: body(o({ claim: S, source: S, note: S, status: { type: "string", enum: ["unverified", "verified", "rejected"] } })) }), delete: op("removeFact", "Remove a fact", R("row")) },
+    [room + "/docs"]: { get: op("listDocs", "Documents in the room", R()), post: op("createDoc", "Create a document", { ...R(), requestBody: body(o({ title: S, markdown: S })) }, { "201": "Created" }) },
+    [room + "/docs/{doc}"]: { get: op("getDoc", "Read a document", R("doc")), patch: op("patchDoc", "Rename, change status, archive or edit blocks", { ...R("doc"), requestBody: body(o({ title: S, status: { type: "string", enum: ["draft", "review", "approved"] }, archived: B, ops: { type: "array", items: ref("Op") } })) }) },
+    [room + "/docs/{doc}/revisions"]: { get: op("listRevisions", "Version history", R("doc")) },
+    [room + "/docs/{doc}/revisions/{revision}"]: { get: op("getRevision", "One version and the one before it", R("doc", "revision")) },
+    [room + "/docs/{doc}/restore"]: { post: op("restoreDoc", "Go back to a version", { ...R("doc"), requestBody: body(o({ revision: S }, ["revision"])) }) },
+    [room + "/invites"]: { get: op("listInvites", "Open invite links", R()), post: op("createInvite", "Create an invite link for people", { ...R(), requestBody: body(o({ role: { type: "string", enum: ["editor", "viewer"] }, hours: I, max_uses: I })) }, { "201": "Created" }) },
+    [room + "/invites/{invite}"]: { delete: op("cancelInvite", "Cancel an invite link", R("invite")) },
+    [room + "/members/{member}"]: { patch: op("setRole", "Change a person's role (owner)", { ...R("member"), requestBody: body(o({ role: S }, ["role"])) }), delete: op("removeMember", "Remove a person, or leave the room yourself", R("member")) },
+    [room + "/audit"]: { get: op("audit", "Who did what (owner)", R()) },
+    [room + "/export"]: { get: op("exportRoom", "Everything in the room as one JSON file", R()) },
+    [room + "/import"]: { post: op("importBundle", "Import a NOKEY or DUET export file", { ...R(), requestBody: body({ type: "object" }) }) },
+  };
+  return {
+    openapi: "3.1.0", info: { title: "NOKEY API", version: "2.0.0", description: "One room for people and any AI assistant. An assistant token only works in the room it was issued for and only under its own handle." },
+    servers: [{ url: origin }], security: scope === "agent" ? [{ token: [] }] : [{ token: [] }, { session: [] }], paths: scope === "agent" ? agent : { ...agent, ...human },
+    components: {
+      securitySchemes: { token: { type: "http", scheme: "bearer", description: "Assistant token (nka_…)" }, ...(scope === "all" ? { session: { type: "apiKey", in: "cookie", name: "nk" } } : {}) },
+      responses: { Error: { description: "Error", content: { "application/json": { schema: ref("Error") } } }, Limited: { description: "Too many requests, turns or tokens", headers: { "Retry-After": { schema: I } }, content: { "application/json": { schema: ref("Error") } } } },
+      schemas: {
+        Error: o({ error: o({ code: S, message: S, details: { type: "object" } }, ["code", "message"]) }, ["error"]),
+        AgentMessage: o({ body: { type: "string", maxLength: MAX_BODY }, kind: { type: "string", enum: KINDS }, task_id: S, reply_to: S, refs: { type: "array", items: S, description: "Source URLs" } }, ["body"]),
+        AgentInput: o({ name: S, handle: S, role: S, via: { type: "string", enum: ["mcp", "rest", "webhook", "runner", "manual"] }, manifest_id: S, provider: S, freedom: { type: "string", enum: ["ask", "balanced", "free"] }, docs: { type: "string", enum: ["read", "suggest", "write"] }, webhook_url: S }, ["name", "via"]),
+        Op: o({ op: { type: "string", enum: ["append", "update", "delete", "markdown"] }, id: S, after: S, type: S, text: S, done: B, url: S }, ["op"]),
+      },
+    },
+  };
+}

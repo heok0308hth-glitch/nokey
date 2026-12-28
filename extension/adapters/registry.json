@@ -1,0 +1,269 @@
+{
+  "schema": "nokey-assist-registry/v1",
+  "version": 1,
+  "defaultAdapter": "claude",
+  "generic": {
+    "label": "Custom site",
+    "selectors": {
+      "composer": [
+        "div[contenteditable=\"true\"][role=\"textbox\"]",
+        "div[contenteditable=\"true\"][data-placeholder]",
+        "div[contenteditable=\"true\"]",
+        "[role=\"textbox\"][contenteditable=\"true\"]",
+        "textarea",
+        "[role=\"textbox\"]"
+      ],
+      "send": [
+        "button[type=\"submit\"]",
+        "button[aria-label*=\"send\" i]",
+        "button[data-testid*=\"send\" i]",
+        "button[aria-label*=\"submit\" i]",
+        "button[aria-label*=\"전송\"]"
+      ],
+      "stop": [
+        "button[aria-label*=\"stop\" i]",
+        "button[data-testid*=\"stop\" i]",
+        "button[aria-label*=\"중지\"]"
+      ],
+      "assistantMessage": [
+        "[data-message-author-role=\"assistant\"]",
+        "[data-role=\"assistant\"]",
+        "[data-author=\"assistant\"]",
+        "[data-testid*=\"assistant\" i]",
+        "[class*=\"assistant\" i]",
+        "[class*=\"response\" i]",
+        "[class*=\"message\" i]",
+        "[role=\"log\"] > *",
+        "article"
+      ],
+      "limitBanner": [
+        "[role=\"alert\"]"
+      ]
+    },
+    "completion": {
+      "stabilizeMs": 2500,
+      "timeoutMs": 180000,
+      "pollMs": 280
+    },
+    "limitPatterns": []
+  },
+  "shared": {
+    "stabilizeMs": 2500,
+    "timeoutMs": 180000,
+    "pollMs": 280,
+    "shortLimitMaxChars": 600,
+    "limitStableMs": 600,
+    "limitPatterns": [
+      "usage limit",
+      "limit reached",
+      "reached your limit",
+      "try again in",
+      "too many requests",
+      "rate limit",
+      "message limit",
+      "out of messages",
+      "limit resets?",
+      "quota (?:exceeded|reached)",
+      "사용 한도",
+      "한도에 도달",
+      "한도를 초과",
+      "한도가 초과",
+      "한도에 걸림",
+      "메시지 한도"
+    ],
+    "bannerPatterns": [],
+    "loginUrlPatterns": [
+      "accounts\\.google\\.com",
+      "(^|/)(login|signin|sign-in|auth)(/|\\?|$)"
+    ],
+    "loginTextPatterns": [
+      "\\b(log ?in|sign ?in)\\b",
+      "로그인"
+    ]
+  },
+  "adapters": {
+    "claude": {
+      "label": "Claude",
+      "homeUrl": "https://claude.ai/new",
+      "origins": [
+        "https://claude.ai/*"
+      ],
+      "aliases": [
+        "claude",
+        "claude-ai",
+        "sonnet",
+        "opus",
+        "클로드"
+      ],
+      "providerAliases": [
+        "anthropic",
+        "claude"
+      ],
+      "selectors": {
+        "composer": [
+          "div[contenteditable=\"true\"].ProseMirror",
+          "div[contenteditable=\"true\"][data-placeholder]",
+          "[contenteditable=\"true\"][aria-label*=\"Claude\" i]",
+          "fieldset div[contenteditable=\"true\"]",
+          "div[contenteditable=\"true\"][role=\"textbox\"]"
+        ],
+        "send": [
+          "button[aria-label=\"Send Message\"]",
+          "button[aria-label=\"Send message\"]",
+          "button[data-testid=\"send-button\"]",
+          "fieldset button[type=\"submit\"]",
+          "button[aria-label*=\"Send\" i]"
+        ],
+        "stop": [
+          "button[aria-label=\"Stop Response\"]",
+          "button[aria-label=\"Stop response\"]",
+          "button[data-testid=\"stop-button\"]",
+          "button[aria-label*=\"Stop\" i]"
+        ],
+        "assistantMessage": [
+          "[data-testid=\"assistant-message\"]",
+          "div.font-claude-response",
+          "[data-is-streaming]",
+          "[data-testid=\"chat-message-assistant\"]"
+        ],
+        "limitBanner": [
+          "[data-testid=\"limit-banner\"]",
+          "[role=\"alert\"]",
+          ".error-banner"
+        ]
+      },
+      "completion": {
+        "stabilizeMs": 2500,
+        "timeoutMs": 180000,
+        "pollMs": 280
+      },
+      "limit": {
+        "extraPatterns": [
+          "Your limit resets",
+          "limit for Claude"
+        ],
+        "bannerPatterns": []
+      }
+    },
+    "chatgpt": {
+      "label": "ChatGPT",
+      "homeUrl": "https://chatgpt.com/",
+      "origins": [
+        "https://chatgpt.com/*"
+      ],
+      "aliases": [
+        "chatgpt",
+        "chat-gpt",
+        "gpt",
+        "gpt-4",
+        "gpt-5",
+        "openai",
+        "챗gpt",
+        "챗지피티"
+      ],
+      "providerAliases": [
+        "openai"
+      ],
+      "selectors": {
+        "composer": [
+          "div#prompt-textarea[contenteditable=\"true\"]",
+          "div#prompt-textarea",
+          "textarea#prompt-textarea",
+          "div.ProseMirror[contenteditable=\"true\"]",
+          "form textarea",
+          "div[contenteditable=\"true\"][role=\"textbox\"]"
+        ],
+        "send": [
+          "button[data-testid=\"send-button\"]",
+          "button[aria-label=\"Send prompt\"]",
+          "button[aria-label*=\"Send\" i]"
+        ],
+        "stop": [
+          "button[data-testid=\"stop-button\"]",
+          "button[aria-label=\"Stop streaming\"]",
+          "button[aria-label*=\"Stop\" i]"
+        ],
+        "assistantMessage": [
+          "[data-message-author-role=\"assistant\"]",
+          "article[data-testid^=\"conversation-turn\"] [data-message-author-role=\"assistant\"]",
+          ".markdown.prose"
+        ],
+        "limitBanner": [
+          "[role=\"alert\"]",
+          "[data-testid*=\"error\"]",
+          ".error-banner"
+        ]
+      },
+      "completion": {
+        "stabilizeMs": 2500,
+        "timeoutMs": 180000,
+        "pollMs": 280
+      },
+      "limit": {
+        "extraPatterns": [
+          "reached our limit",
+          "limit of messages",
+          "upgrade to Plus"
+        ],
+        "bannerPatterns": []
+      }
+    },
+    "gemini": {
+      "label": "Gemini",
+      "homeUrl": "https://gemini.google.com/app",
+      "origins": [
+        "https://gemini.google.com/*"
+      ],
+      "aliases": [
+        "gemini",
+        "bard",
+        "제미나이",
+        "제미니"
+      ],
+      "providerAliases": [
+        "google"
+      ],
+      "selectors": {
+        "composer": [
+          "div.ql-editor[contenteditable=\"true\"]",
+          "rich-textarea .ql-editor",
+          "div[contenteditable=\"true\"][aria-label*=\"prompt\" i]",
+          "div[contenteditable=\"true\"][role=\"textbox\"]",
+          "div[contenteditable=\"true\"]"
+        ],
+        "send": [
+          "button[aria-label=\"Send message\"]",
+          "button.send-button",
+          "button[aria-label*=\"Send\" i]"
+        ],
+        "stop": [
+          "button[aria-label=\"Stop response\"]",
+          "button[aria-label*=\"Stop\" i]"
+        ],
+        "assistantMessage": [
+          "model-response message-content",
+          ".model-response-text",
+          "message-content",
+          "div.response-content"
+        ],
+        "limitBanner": [
+          "[role=\"alert\"]",
+          ".error-banner",
+          ".limit-banner"
+        ]
+      },
+      "completion": {
+        "stabilizeMs": 2500,
+        "timeoutMs": 180000,
+        "pollMs": 280
+      },
+      "limit": {
+        "extraPatterns": [
+          "limit resets",
+          "you've reached your limit"
+        ],
+        "bannerPatterns": []
+      }
+    }
+  }
+}

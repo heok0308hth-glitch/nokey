@@ -1,0 +1,138 @@
+import crypto from "node:crypto";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import * as Y from "yjs";
+import { agent, BASE, check, hook, report, section, server, sleep, until, User } from "./lib.mjs";
+
+const S = await server(); let out;
+try {
+  const A = new User("Alice"), B = new User("Bob"); await A.room("Launch the newsletter"); await B.room("Other company secret");
+
+  section("방 격리 (C-01, C-02, C-03)");
+  const ac = await A.agent("Claude", { handle: "claude" }), bc = await B.agent("Claude", { handle: "claude" });
+  check("같은 @claude를 두 방에 초대해도 앞 토큰이 살아 있다", (await agent(ac.token, "GET", "/inbox")).status === 200 && (await agent(bc.token, "GET", "/inbox")).status === 200);
+  await B.say("private: the code is 4417 @claude");
+  const bs = await B.state(), bdoc = bs.docs[0].id;
+  for (const [m, p, b] of [["GET", ""], ["GET", "/messages"], ["GET", `/docs/${bdoc}`], ["GET", "/sync?since=0"], ["GET", "/export"], ["GET", "/search?q=code"], ["GET", "/audit"], ["GET", "/invites"], ["POST", "/messages", { body: "x" }], ["PATCH", "/guards", { stopped: true }], ["PATCH", `/docs/${bdoc}`, { title: "x" }], ["POST", "/agents", { name: "x", via: "rest" }], ["POST", "/invites", {}], ["DELETE", ""]]) {
+    const r = await A.req(m, `/v1/rooms/${B.rid}${p}`, m === "GET" ? undefined : b || {}); check(`남의 방 ${m} ${p || "/"} → 404`, r.status === 404, r);
+  }
+  for (const p of [`/docs/${bdoc}`]) check("남의 방 문서를 어시스턴트 토큰으로 → 404", (await agent(ac.token, "GET", p)).status === 404);
+  check("어시스턴트 토큰으로 사람 창구 접근 → 401", (await fetch(`${BASE}/v1/rooms/${A.rid}`, { headers: { Authorization: "Bearer " + ac.token } })).status === 401);
+  check("받은 요청에 다른 방 내용이 없다", !JSON.stringify((await agent(ac.token, "GET", "/room")).body).includes("4417"));
+  const forged = ac.token.replace(A.rid, B.rid); check("토큰의 방 번호를 바꿔치기 → 401", (await agent(forged, "GET", "/inbox")).status === 401);
+  check("없는 방과 남의 방의 응답이 같다", JSON.stringify((await A.get(`/v1/rooms/${B.rid}`)).body) === JSON.stringify((await A.get("/v1/rooms/r0000000000000000")).body));
+
+  section("초대와 역할");
+  const inv = (await A.post(A.R("/invites"), { role: "viewer" })).body.url.split("/i/")[1], C = new User("Carol"), D = new User("Dave"); 
+  check("초대 미리보기는 제목만 보여 준다", (await C.get("/v1/invites/" + inv)).body.title === "Room Alice");
+  check("초대로 입장", (await C.post("/v1/invites/" + inv, { name: "Carol" })).status === 200); C.rid = A.rid;
+  check("한 번 쓴 초대는 다시 못 쓴다", (await D.post("/v1/invites/" + inv, { name: "Dave" })).status === 410);
+  check("보기 전용은 글을 못 쓴다", (await C.post(C.R("/messages"), { body: "hi" })).status === 403);
+  check("보기 전용은 문서를 못 고친다", (await C.patch(C.R("/docs/" + (await C.state()).docs[0].id), { title: "x" })).status === 403);
+  const inv2 = (await A.post(A.R("/invites"), {})).body.url.split("/i/")[1]; await D.post("/v1/invites/" + inv2, { name: "Dave" }); D.rid = A.rid;
+  check("편집자는 멈출 수 있지만 다시 켤 수 없다", (await D.patch(D.R("/guards"), { stopped: true })).status === 200 && (await D.patch(D.R("/guards"), { stopped: false })).status === 403);
+  check("편집자는 방을 지울 수 없다", (await D.del(D.R())).status === 403); await A.patch(A.R("/guards"), { stopped: false });
+  const inv3 = (await A.post(A.R("/invites"), {})).body; await A.del(A.R("/invites/" + inv3.id)); check("취소한 초대 → 404", (await new User("x").get("/v1/invites/" + inv3.url.split("/i/")[1])).status === 404);
+  const dm = (await A.state()).members.find((m) => m.name === "Dave"); await A.del(A.R("/members/" + dm.uid)); check("내보낸 사람은 바로 막힌다", (await D.get(D.R())).status === 404);
+
+  section("요청 출처와 토큰 수명 (C-08)");
+  check("다른 사이트에서 온 쓰기 요청 → 403", (await A.req("POST", A.R("/messages"), { body: "x" }, { Origin: "https://evil.example" })).status === 403);
+  check("출처가 없는 쓰기 요청 → 403", (await fetch(BASE + A.R("/messages"), { method: "POST", headers: { Cookie: A.cookie, "Content-Type": "application/json" }, body: '{"body":"x"}' })).status === 403);
+  const rot = (await A.post(A.R(`/agents/${ac.id}/token`))).body.connect; check("토큰 교체 즉시 옛 토큰 401", (await agent(ac.token, "GET", "/inbox")).status === 401 && (await agent(rot.token, "GET", "/inbox")).status === 200); ac.token = rot.token;
+  check("토큰에 만료일이 있다", rot.expires > Date.now() && rot.expires < Date.now() + 91 * 864e5);
+
+  section("메시지와 요청 추적");
+  const h1 = await A.say("@claude summarise the plan and mail me at a@claude.com"); let st = await A.state();
+  check("이메일 속 @는 요청이 되지 않는다", st.tasks.filter((t) => t.message_id === h1.id).length === 1);
+  check("가져가기 전에는 queued", st.tasks.find((t) => t.message_id === h1.id).status === "queued");
+  let ib = (await agent(ac.token, "GET", "/inbox")).body; check("받은 요청에 목표·규칙·문서가 함께 온다", ib.count === 1 && ib.context.room.goal === "Launch the newsletter" && ib.context.rules.length > 5 && ib.context.documents.length === 1, ib);
+  check("가져가면 delivered", (await A.state()).tasks.find((t) => t.message_id === h1.id).status === "delivered");
+  const h2 = await A.say("@claude 그리고 제목도 정해줘"); ib = (await agent(ac.token, "GET", "/inbox")).body; check("열린 요청 2건", ib.count === 2);
+  await agent(ac.token, "POST", "/messages", { body: "unrelated remark" }); check("무관한 글로는 요청이 끝나지 않는다", (await A.state()).tasks.filter((t) => t.status === "delivered").length === 2);
+  const rp = await agent(ac.token, "POST", "/messages", { body: "Title: Monday Notes", task_id: ib.tasks[1].task_id, kind: "proposal" }); check("답한 요청만 끝난다", rp.status === 201 && rp.body.message.reply_to === h2.id && (await A.state()).tasks.find((t) => t.message_id === h1.id).status === "delivered");
+  await A.say("@claude에게 부탁: 조사 붙은 이름"); check("한국어 조사가 붙어도 전달된다", (await agent(ac.token, "GET", "/inbox")).body.count === 2);
+  check("사칭 → 403", (await agent(ac.token, "POST", "/messages", { body: "x", agent: "gemini" })).status === 403);
+  const k = { "Idempotency-Key": "k1" }, i1 = await agent(ac.token, "POST", "/messages", { body: "once" }, k), i2 = await agent(ac.token, "POST", "/messages", { body: "once" }, k); check("같은 키 재전송은 한 번만 저장", i1.status === 201 && i2.status === 200 && i1.body.message.id === i2.body.message.id && i2.headers.get("idempotent-replayed") === "true");
+  await A.say("`@claude` in code"); check("코드 안의 @는 요청이 아니다", (await agent(ac.token, "GET", "/inbox")).body.count === 2);
+
+  section("안전장치 (C-09)");
+  const G = new User("Gina"); await G.room(); const g1 = await G.agent("one"), g2 = await G.agent("two"); await G.patch(G.R("/guards"), { max_turns: 5 });
+  const burst = await Promise.all(Array.from({ length: 50 }, (_, i) => agent(i % 2 ? g1.token : g2.token, "POST", "/messages", { body: "n" + i }))); const okN = burst.filter((r) => r.status === 201).length;
+  check("동시 50건에서 턴 상한 정확히 5건", okN === 5, okN); check("초과분은 429 max_turns", burst.filter((r) => r.status === 429 && r.body.error.code === "max_turns").length === 45);
+  await G.say("go on"); check("사람이 말하면 다시 열린다", (await agent(g1.token, "POST", "/messages", { body: "again" })).status === 201);
+  const body = "x".repeat(4000), used0 = (await G.state()).room.guards.tokens_used; await G.patch(G.R("/guards"), { max_turns: 100, token_cap: used0 + 3500 });
+  const bud = await Promise.all(Array.from({ length: 40 }, (_, i) => agent(i % 2 ? g1.token : g2.token, "POST", "/messages", { body: body + i }))); const usedN = (await G.state()).room.guards.tokens_used;
+  check("동시 40건에서 예산 초과 0", bud.filter((r) => r.status === 201).length === 3 && usedN <= used0 + 3500, { n: bud.filter((r) => r.status === 201).length, usedN, used0 });
+  await G.patch(G.R("/guards"), { token_cap: 200000 }); await agent(g1.token, "POST", "/messages", { body: "ship it", kind: "decision" }); await agent(g2.token, "POST", "/messages", { body: "결정: 금요일에 낸다", kind: "proposal" });
+  const cs = await agent(g1.token, "POST", "/messages", { body: "next" }); check("제안으로 위장한 결정도 세어 2건에서 멈춘다", cs.status === 423 && cs.body.error.code === "consensus", cs.body);
+  const dec = (await G.state()).messages.find((m) => m.kind === "decision"); await G.post(G.R(`/messages/${dec.id}/verdict`), { verdict: "verified" }); check("사람이 확인하면 풀린다", (await agent(g1.token, "POST", "/messages", { body: "next" })).status === 201);
+  await agent(g1.token, "POST", "/messages", { body: "loop" }); await agent(g1.token, "POST", "/messages", { body: "loop" }); check("같은 말 세 번째 → 409", (await agent(g1.token, "POST", "/messages", { body: "loop" })).status === 409);
+  await G.patch(G.R("/guards"), { stopped: true }); check("멈춤이면 423", (await agent(g1.token, "POST", "/messages", { body: "z" })).status === 423 && (await G.post(G.R("/messages"), { body: "z" })).status === 423); await G.patch(G.R("/guards"), { stopped: false });
+  await agent(g1.token, "POST", "/messages", { body: "@all everyone wake up" }); check("AI의 @all은 아무도 깨우지 않는다", (await agent(g2.token, "GET", "/inbox")).body.count === 0);
+
+  section("한도 인계");
+  const H = new User("Hana"); await H.room("보고서 완성", { lang: "ko" }); const x1 = await H.agent("Alpha", { provider: "acme" }), x1b = await H.agent("Alpha2", { provider: "acme" }), x2 = await H.agent("Beta", { provider: "beta" }), x3 = await H.agent("Gamma", { provider: "gamma" });
+  for (const x of [x1, x1b, x2, x3]) await agent(x.token, "GET", "/inbox");
+  const ask = await H.say("@alpha 3장을 써줘"); await agent(x1.token, "GET", "/inbox"); await agent(x1.token, "POST", "/messages", { body: "3.1절 초안까지 썼습니다", reply_to: "none" });
+  const lim = await agent(x1.token, "POST", "/limit", { reason: "usage limit reached, try again in 3 hours" }); check("한도 신고 → 다음 AI로 이동", lim.body.tasks?.[0]?.to === "beta", lim.body); check("같은 회사의 다른 계정은 건너뛴다", lim.body.tasks[0].to !== "alpha2");
+  check("다시 가능한 시각을 문구에서 읽는다", Math.abs(lim.body.retry_at - Date.now() - 3 * 36e5) < 5000 && lim.body.estimated === false);
+  ib = (await agent(x2.token, "GET", "/inbox")).body; check("요약에 목표·맡은 일·끝난 부분·다음 할 일", ["목표: 보고서", "맡은 일: @alpha 3장", "3.1절 초안", "다음 할 일"].every((s) => ib.tasks[0]?.checkpoint?.includes(s)), ib.tasks);
+  const l2 = await agent(x2.token, "POST", "/messages", { body: "You've reached your usage limit. Try again in 2 hours." }); check("한도 안내문을 답으로 올리지 않고 넘긴다", l2.status === 200 && l2.body.tasks?.[0]?.to === "gamma", l2.body);
+  const l3 = await agent(x3.token, "POST", "/limit", { reason: "quota", retry_after: 2 }); check("받을 AI가 없으면 빈손으로 알린다", l3.body.tasks[0].to === null); check("그 요청은 limited로 남는다", (await H.state()).tasks.some((t) => t.status === "limited"));
+  check("리셋 시각이 지나면 스스로 복귀", await until(async () => (await H.state()).agents.find((a) => a.handle === "gamma").status === "ready", 6000));
+  const late = await agent(x1.token, "POST", "/messages", { body: "늦었지만 3장입니다", reply_to: ask.id }); check("넘긴 뒤 늦게 온 답은 표시만 하고 중복 처리하지 않는다", late.status === 201 && late.body.message.meta?.late === true);
+  const long = "The API returns 429 when the rate limit reached. ".repeat(20); check("한도를 설명하는 긴 글은 답으로 받는다", (await agent(x3.token, "POST", "/messages", { body: long })).status === 201);
+
+  section("웹훅 (C-05)");
+  const W = new User("Will"); await W.room(); let got = [], mode = "ok"; const hk = await hook((q, r, b) => { got.push({ h: q.headers, b }); if (mode === "ok") r.end(JSON.stringify({ kind: "evidence", text: "42 people", refs: ["https://example.com/a", "javascript:alert(1)"] })); else if (mode === "429") { r.writeHead(429, { "Retry-After": "7200" }); r.end(); } else if (mode === "500") { r.writeHead(500); r.end(); } else if (mode === "redir") { r.writeHead(302, { Location: "http://169.254.169.254/" }); r.end(); } });
+  const wb = await W.agent("Bot", { via: "webhook", webhook_url: hk.url }); const bk = await W.agent("Backup", { provider: "z" }); await agent(bk.token, "GET", "/inbox"); const wq = await W.say("@bot how many?");
+  const wr = await until(async () => (await W.state()).messages.find((m) => m.handle === "bot")); check("요청을 보내고 응답을 답으로 올린다", wr?.body === "42 people" && wr.kind === "evidence" && wr.reply_to === wq.id, wr); check("위험한 주소는 출처에서 뺀다", wr?.refs.length === 1);
+  const [ts, sig] = got[0].h["x-nokey-signature"].split(",").map((s) => s.split("=")[1]); check("서명이 맞다", crypto.createHmac("sha256", wb.webhook_secret).update(`${ts}.${got[0].b}`).digest("hex") === sig);
+  mode = "429"; await W.say("@bot more"); check("429면 Retry-After대로 쉬고 넘긴다", await until(async () => { const s = await W.state(), a = s.agents.find((x) => x.handle === "bot"); return a.status === "limited" && Math.abs(a.retry_at - Date.now() - 72e5) < 9000 && s.tasks.some((t) => t.agent_id === bk.id); }));
+  await W.post(W.R(`/agents/${wb.id}/ready`)); mode = "500"; got = []; await W.say("@bot third"); check("500이면 간격을 두고 다시 보낸다", await until(async () => got.length >= 2, 6000)); check("재시도의 전달 번호가 같다", got[0].h["x-nokey-delivery"] === got[1].h["x-nokey-delivery"]); mode = "ok"; await until(async () => (await W.state()).tasks.every((t) => t.status !== "queued" || t.agent_id !== wb.id), 9000);
+  mode = "redir"; got = []; await W.say("@bot fourth"); const fl = await until(async () => { const s = await W.state(); return s.agents.find((x) => x.handle === "bot").status === "error" && s.approvals.find((a) => a.kind === "handoff"); }); check("리다이렉트를 따라가지 않고, 넘길지 사람에게 묻는다", fl?.data.to_handle === "backup" && got.length === 1, fl);
+  await W.post(W.R("/approvals/" + fl.id), { approve: true }); check("승인하면 넘어간다", (await agent(bk.token, "GET", "/inbox")).body.count === 2);
+  for (const u of ["http://example.com/x", "https://169.254.169.254/latest", "https://10.0.0.5/", "https://[::1]/", "https://metadata.google.internal/", "https://a.nip.io/", "https://user:pw@example.com/", "https://example.com:22/", "file:///etc/passwd", "https://intranet/"]) check("막는 주소 " + u, (await W.post(W.R("/agents"), { name: "bad", via: "webhook", webhook_url: u })).status === 400);
+  hk.close();
+
+  section("문서");
+  const did = (await A.state()).docs[0].id, dg = async () => (await A.get(A.R("/docs/" + did))).body;
+  const sug = await agent(ac.token, "POST", `/docs/${did}/edit`, { markdown: "## Risks\n- [ ] budget\n\n[bad](javascript:alert(1))" }); check("제안 권한이면 승인 대기", sug.status === 202 && !(await dg()).markdown.includes("Risks")); await A.post(A.R("/approvals/" + sug.body.approval.id), { approve: true }); check("승인하면 반영", (await dg()).markdown.includes("## Risks\n\n- [ ] budget"));
+  await A.patch(A.R("/agents/" + ac.id), { docs: "read" }); check("읽기 권한이면 403", (await agent(ac.token, "POST", `/docs/${did}/edit`, { markdown: "x" })).status === 403); await A.patch(A.R("/agents/" + ac.id), { docs: "write" });
+  await agent(ac.token, "POST", `/docs/${did}/edit`, { ops: [{ op: "append", type: "link", text: "click", url: "javascript:alert(document.cookie)" }] }); check("위험한 링크 주소는 비워서 저장 (C-04)", (await dg()).blocks.filter((b) => b.type === "link").every((b) => b.url === ""));
+  check("1MB 넘는 편집 거부", (await agent(ac.token, "POST", `/docs/${did}/edit`, { markdown: "a".repeat(290000) })).status === 400);
+  const revs = (await A.get(A.R(`/docs/${did}/revisions`))).body.revisions; check("버전마다 누가 고쳤는지 남는다", revs.length >= 3 && revs.some((r) => r.by === "claude")); await A.post(A.R(`/docs/${did}/restore`), { revision: revs.at(-1).id }); check("처음 버전으로 되돌리기", !(await dg()).markdown.includes("Risks"));
+  const w1 = await A.ws(), y1 = new Y.Doc(); w1.send(JSON.stringify({ t: "doc.open", id: did })); await until(() => w1.log.find((m) => m.t === "doc.state")); Y.applyUpdate(y1, Buffer.from(w1.log.find((m) => m.t === "doc.state").u, "base64"));
+  const evil = new Y.Map(); let up; y1.on("update", (u) => (up = u)); y1.transact(() => { evil.set("type", "link"); evil.set("pos", "zz"); evil.set("text", new Y.Text("x")); evil.set("url", "javascript:alert(1)"); y1.getMap("blocks").set("b_evil", evil); }); w1.send(JSON.stringify({ t: "doc.u", id: did, u: Buffer.from(up).toString("base64") })); await sleep(300); check("실시간 통로로 넣은 위험한 주소도 읽을 때 비운다", (await dg()).blocks.find((b) => b.id === "b_evil")?.url === "");
+  w1.send(JSON.stringify({ t: "doc.u", id: did, u: "AAAA////" })); await sleep(200); check("깨진 편집을 보내도 방이 살아 있다", (await dg()).blocks.length > 0);
+
+  section("실시간");
+  const t0 = Date.now(); await A.say("ping live"); await until(() => w1.log.find((m) => m.type === "message" && m.data.body === "ping live"), 2000); check("새 글이 200ms 안에 도착", Date.now() - t0 < 200, Date.now() - t0); const last = w1.log.filter((m) => m.t === "ev").at(-1).seq; w1.close(); await A.say("missed one"); await A.say("missed two"); const w2 = await A.ws(last); await until(() => w2.log.find((m) => m.t === "hello")); check("끊긴 사이의 글을 이어 받는다", w2.log[0].events.filter((e) => e.type === "message").length === 2 && !w2.log[0].reset); w2.close();
+  let denied = false; try { const v = new User("v"); await v.room(); v.rid = A.rid; await v.ws(); } catch { denied = true; } check("남의 방 실시간 연결 거부", denied);
+
+  section("MCP (C-06) — 공식 SDK 클라이언트");
+  const mk = async (u, h) => { const c = new Client({ name: "t", version: "1" }); await c.connect(new StreamableHTTPClientTransport(new URL(u), h ? { requestInit: { headers: h } } : {})); return c; };
+  const mc = await mk(rot.mcp_url.replace(ac.token, ac.token)); const tl = (await mc.listTools()).tools; check("주소 한 줄로 연결, 도구 7개", tl.length === 7, tl.length); await A.say("@claude via mcp please"); const mi = (await mc.callTool({ name: "nokey_get_inbox", arguments: {} })).structuredContent, mt = mi.tasks.find((t) => t.body.includes("via mcp"));
+  const mp = await mc.callTool({ name: "nokey_post_message", arguments: { body: "done over MCP", task_id: mt.task_id } }); check("MCP로 읽고 답한다", !mp.isError && (await A.state()).messages.some((m) => m.body === "done over MCP" && m.reply_to === mt.message_id)); check("도구 오류는 isError로", (await mc.callTool({ name: "nokey_read_doc", arguments: { doc_id: "nope" } })).isError === true);
+  const mh = await mk(BASE + "/mcp", { Authorization: "Bearer " + ac.token }); check("헤더 방식도 된다", (await mh.callTool({ name: "duet_get_inbox", arguments: {} })).isError !== true); let bad = false; try { await mk(BASE + "/mcp/nka_" + A.rid + "_" + "0".repeat(48)); const c = await mk(BASE + "/mcp/nka_" + A.rid + "_" + "0".repeat(48)); await c.callTool({ name: "nokey_get_inbox", arguments: {} }); } catch { bad = true; } check("틀린 토큰은 막힌다", bad); await mc.close(); await mh.close();
+
+  section("한도·남용");
+  const fast = await Promise.all(Array.from({ length: 130 }, () => agent(bc.token, "POST", "/ledger", { claim: "" }))); check("분당 90회 초과 → 429와 Retry-After", fast.some((r) => r.status === 429 && r.headers.get("retry-after")));
+  let gate = 0; for (let i = 0; i < 34; i++) { const r = await fetch(BASE + "/v1/session", { method: "POST", headers: { Origin: BASE, "Content-Type": "application/json", "x-test-ip": "9.9.9.9" }, body: "{}" }); if (r.status === 429) gate++; } check("한 IP에서 손님 계정 무한 생성 차단", gate === 4, gate);
+
+  section("내보내기·가져오기·삭제");
+  const exp = (await A.get(A.R("/export"))).body; check("내보낸 파일에 토큰·비밀값이 없다", !/nka_|nki_|whsec_/.test(JSON.stringify(exp)) && exp.messages.length > 5); const I = new User("Ivy"); await I.room(); const im = await I.post(I.R("/import"), exp); check("다시 가져오기", im.body.messages === exp.messages.length && im.body.docs === exp.docs.length, im.body);
+  const old = { duet: "duet-bundle/v1", docs: [{ title: "Round 1", blocks: [{ type: "h2", text: "목표" }, { type: "checklist", items: [{ text: "a", done: true }] }, { type: "callout", kind: "리스크", text: "돈" }, { type: "table", rows: [["a", "b"], ["1", "2"]] }, { type: "link", url: "javascript:1", memo: "m" }] }], messages: [{ agent: "claude", kind: "attack", body: "반론: 근거 없음", created_at: "2026-12-27T06:40:12Z" }], ledger: [{ name: "후보", demand_signal: "검색량" }] };
+  const io = await I.post(I.R("/import"), old), is = await I.state(), od = (await I.get(I.R("/docs/" + is.docs.at(-1).id))).body; check("옛 DUET 파일 가져오기", io.body.docs === 1 && od.markdown.includes("- [x] a") && od.markdown.includes("| 1 | 2 |") && is.messages.some((m) => m.body.startsWith("반론")), od.markdown);
+  check("방 삭제", (await I.del(I.R())).status === 200 && (await I.get(I.R())).status === 404 && (await I.get("/v1/me")).body.rooms.length === 0); await A.del("/v1/me"); check("계정 삭제 뒤 로그인 풀림", (await A.get("/v1/me")).body.me === null);
+
+  section("API 문서와 실제 서버 대조");
+  const doc = (await (await fetch(BASE + "/openapi.json?scope=all")).json()), P = new User("Pat"); await P.room(); const pa = await P.agent("Pa"), ps = await P.state(), pm = await P.say("@pa hi"), pt = (await P.state()).tasks[0], fact = (await P.post(P.R("/ledger"), { claim: "c" })).body.row, iv = (await P.post(P.R("/invites"), {})).body, rv = (await P.get(P.R(`/docs/${ps.docs[0].id}/revisions`))).body.revisions[0];
+  const sub = { room: P.rid, message: pm.id, agent: pa.id, task: pt.id, doc: ps.docs[0].id, row: fact.id, invite: iv.id, member: ps.me.uid, revision: rv.id, approval: "q_none", token: iv.url.split("/i/")[1], session: "none" }; let n = 0, miss = [];
+  const ops = Object.entries(doc.paths).flatMap(([p, o]) => Object.keys(o).map((m) => [m.toUpperCase(), p])).sort((a, b) => (a[0] === "DELETE") - (b[0] === "DELETE") || /member/.test(a[1]) - /member/.test(b[1]) || b[1].length - a[1].length);
+  for (const [m, p] of ops) { const u = p.replace(/\{(\w+)\}/g, (_, k) => sub[k]); const r = p.startsWith("/v1/agent/") ? await agent(pa.token, m, u.slice(9), m === "GET" ? undefined : {}) : await P.req(m, u, m === "GET" ? undefined : {}); n++; if (r.status === 404 && r.body?.error?.code === "not_found" && !/approval|session/.test(p) && !(m === "DELETE" && /me$|room\}$/.test(p))) miss.push(`${m} ${p}`); if (r.status >= 500) miss.push(`${m} ${p} ${r.status}`); }
+  check(`문서의 ${n}개 동작이 모두 실재한다`, miss.length === 0, miss);
+  check("서버 오류 로그 0", !/"level":"error"|Uncaught/.test(S.log()), S.log().match(/.*("level":"error"|Uncaught).*/)?.[0]);
+  out = report("서버");
+} finally { S.stop(); }
+process.exit(out && !out.fail ? 0 : 1);

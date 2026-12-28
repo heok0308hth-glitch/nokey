@@ -1,0 +1,440 @@
+{
+  "when": "2026-12-28T14:54:41.191Z",
+  "summary": {
+    "total": 86,
+    "passed": 86,
+    "failed": 0
+  },
+  "results": [
+    {
+      "name": "R1: bundled registry passes validateRegistry",
+      "pass": true,
+      "detail": "ok"
+    },
+    {
+      "name": "R1: schema is nokey-assist-registry/v1",
+      "pass": true,
+      "detail": "nokey-assist-registry/v1"
+    },
+    {
+      "name": "R1: bundled adapters >= 3 with origins + selectors + completion",
+      "pass": true,
+      "detail": "claude,chatgpt,gemini"
+    },
+    {
+      "name": "R1: shared login patterns are present",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "R2: wrong schema rejected",
+      "pass": true,
+      "detail": "schema must be nokey-assist-registry/v1"
+    },
+    {
+      "name": "R2: version 0 rejected",
+      "pass": true,
+      "detail": "version must be a positive integer"
+    },
+    {
+      "name": "R2: non-https origin rejected",
+      "pass": true,
+      "detail": "claude: bad origin http://insecure.example/*"
+    },
+    {
+      "name": "R2: empty selector array rejected",
+      "pass": true,
+      "detail": "claude.selectors.composer: needs a non-empty array"
+    },
+    {
+      "name": "R2: invalid limit regex rejected",
+      "pass": true,
+      "detail": "shared.limitPatterns has an invalid regex"
+    },
+    {
+      "name": "R2: invalid login regex rejected",
+      "pass": true,
+      "detail": "shared.loginUrlPatterns has an invalid regex"
+    },
+    {
+      "name": "R2: missing generic block rejected",
+      "pass": true,
+      "detail": "generic is missing"
+    },
+    {
+      "name": "R2: defaultAdapter must exist",
+      "pass": true,
+      "detail": "defaultAdapter must name an adapter"
+    },
+    {
+      "name": "R2: selector with angle brackets rejected",
+      "pass": true,
+      "detail": "claude.selectors.composer: bad selector entry"
+    },
+    {
+      "name": "L1: \"Try again in 3 hours\" -> 3h + 5s",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "L1: \"Your limit resets in 30 minutes\" -> 30m + 5s",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "L1: Korean \"다시 시도 10분\" -> 10m + 5s",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "L1: no phrase -> default 30m",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "L1: 1 second clamps to 60s minimum",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "L1: 100 days clamps to 24h maximum",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "A1: urlMatchesAny matches https origin wildcard",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "A1: urlMatchesAny rejects other origin/protocol",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "A2: autoBindAdapter by exact alias",
+      "pass": true,
+      "detail": "claude"
+    },
+    {
+      "name": "A2: autoBindAdapter by alias with suffix (claude-g1 style)",
+      "pass": true,
+      "detail": "claude"
+    },
+    {
+      "name": "A2: autoBindAdapter by provider alias",
+      "pass": true,
+      "detail": "claude"
+    },
+    {
+      "name": "A2: unknown agent does not bind",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "A3: explicit binding.site wins over auto",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "A3: empty binding.site falls back to auto",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "A4: adapterConfigFor merges picked override first",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "A4: adapterConfigFor exposes healed selectors + generic fallback + login patterns",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "A4: adapterConfigFor returns null for unknown site",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q1: only open tasks of enabled manual agents are planned",
+      "pass": true,
+      "detail": "t1:ready t2:unbound"
+    },
+    {
+      "name": "Q1: t1 is ready with auto-bound adapter",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q1: t2 is unbound (no matching adapter)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q2: claim + markDispatched stores attempts=1 state=dispatched",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q2: same snapshot re-polled → in_flight, never sent twice",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q3: first failure schedules 30s backoff",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q3: retry not due → retry_wait",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q3: retry due → retry_ready",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q3: second failure schedules 2m backoff",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q3: 4th failure → failed_max (no more auto retries)",
+      "pass": true,
+      "detail": "failed_max"
+    },
+    {
+      "name": "Q4: resetFailed re-queues failed task",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q5: success → done (never planned again)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q6: delivered task not carried by Auto-Pilot → manual_carried (ignored)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q6: delivered task that Auto-Pilot already carried and failed → retry_ready",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q7: in-flight younger than STALE_MS stays in_flight",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q7: stale dispatched entry → retry_ready (crash recovery)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q8: site cooldown blocks ready task",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q8: after cooldown expires task is ready again",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q8: room cooldown takes precedence",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q9: cancelled entry is not retried automatically",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q9: \"retry failed\" re-arms cancelled entry",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q10: explicit binding.site + tabId resolves unbound agent",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Q11: pruneCarried drops done entries older than 7 days",
+      "pass": true,
+      "detail": "fresh"
+    },
+    {
+      "name": "H1: 200 -> ok",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "H2: 429 max_turns -> room_backoff, needsHuman, >=5m",
+      "pass": true,
+      "detail": "{\"action\":\"room_backoff\",\"code\":\"max_turns\",\"message\":\"Assistants have used their turns.\",\"delayMs\":300000,\"needsHuman\":true}"
+    },
+    {
+      "name": "H2: 429 rate_limited uses Retry-After",
+      "pass": true,
+      "detail": "{\"action\":\"room_backoff\",\"code\":\"rate_limited\",\"message\":\"\",\"delayMs\":45000,\"needsHuman\":false}"
+    },
+    {
+      "name": "H3: 423 stopped -> room_backoff needsHuman >=5m",
+      "pass": true,
+      "detail": "{\"action\":\"room_backoff\",\"code\":\"stopped\",\"message\":\"\",\"delayMs\":300000,\"needsHuman\":true}"
+    },
+    {
+      "name": "H3: 423 consensus -> room_backoff",
+      "pass": true,
+      "detail": "{\"action\":\"room_backoff\",\"code\":\"consensus\",\"message\":\"\",\"delayMs\":120000,\"needsHuman\":true}"
+    },
+    {
+      "name": "H4: 401 -> login action",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "H4: 403 -> login action",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "H5: 404 -> drop",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "H5: 409 repeat -> no_retry",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "H5: 400 empty_body -> no_retry",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "H6: 500 -> retry >=60s",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "H7: parseRetryAfter seconds + HTTP date + junk",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "S1: identical alert within 60s is not duplicated",
+      "pass": true,
+      "detail": "1"
+    },
+    {
+      "name": "S1: same alert kind for another site is kept",
+      "pass": true,
+      "detail": "2"
+    },
+    {
+      "name": "S1: alerts are capped",
+      "pass": true,
+      "detail": "12"
+    },
+    {
+      "name": "S2: redactSecrets masks NOKEY token shapes",
+      "pass": true,
+      "detail": "Authorization: Bearer nka_[redacted] and invite dt_inv_[redacted] and rc_[redacted]"
+    },
+    {
+      "name": "S2: addLog stores redacted text only",
+      "pass": true,
+      "detail": "failed with nka_[redacted]"
+    },
+    {
+      "name": "S3: sanitizeBindings keeps valid, drops junk",
+      "pass": true,
+      "detail": "{\"a\":{\"site\":\"x\",\"tabId\":5},\"b\":{\"site\":\"\",\"tabId\":null}}"
+    },
+    {
+      "name": "S4: bindingKey format",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "S5: backoffFor clamps",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M1: MV3 manifest with service worker + alarms",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M1: keeps scripting/storage/activeTab, adds no \"tabs\" permission",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M2: optional host permissions only (no silent broad host_permissions/content_scripts)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M2: version bumped to 2.1.0",
+      "pass": true,
+      "detail": "2.1.0"
+    },
+    {
+      "name": "M3: no catalog vendor names in extension runtime code (only adapters/registry.json)",
+      "pass": true,
+      "detail": "23 words checked"
+    },
+    {
+      "name": "M3: adapters/registry.json is the only file carrying site names",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M4: no hardcoded tokens / room codes / old relay host in extension runtime files",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M4: no example room id / doc id / room code hardcoded",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M5: background.js wires the real NOKEY v2 helper endpoints",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M5: background.js persists carried task ids (idempotency) before carry POST",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M6: content.js uses the nokey-assist message source only",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M7: popup keeps the manual flow buttons",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M8: kill switch cancels in-flight tab job and turns Auto-Pilot off",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

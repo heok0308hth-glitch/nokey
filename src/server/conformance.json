@@ -1,0 +1,150 @@
+{
+ "suite": "uac-ctk/v1",
+ "ran": "2026-12-28",
+ "results": {
+  "claude-duet": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "claude": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "grok-bot": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "grok": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "dot": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "chatgpt": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "gemini": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "gemini-spark": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "muse": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "pickle": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "perplexity": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "le-chat": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "copilot": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "deepseek": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "qwen": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "kimi": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "cursor": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "cline": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "ollama": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "lm-studio": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "openai-compatible": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "command": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "webhook-bot": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "other": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  }
+ }
+}

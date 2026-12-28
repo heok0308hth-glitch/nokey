@@ -1,0 +1,1 @@
+fetch("/v1/config").then((r) => r.json()).then((c) => { if (c.operator) document.querySelectorAll("[data-op]").forEach((e) => (e.textContent = c.operator)); if (c.contact) document.querySelectorAll("[data-contact]").forEach((e) => { const a = document.createElement("a"); a.href = "mailto:" + c.contact; a.textContent = c.contact; e.replaceChildren(a); }); }).catch(() => {});

@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nokey",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2026-06-01",
+  "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/v1/*", "/mcp", "/mcp/*", "/auth/*", "/openapi.json"] },
+  "durable_objects": { "bindings": [
+    { "name": "ROOM", "class_name": "Room" }, { "name": "USER", "class_name": "User" }, { "name": "GATE", "class_name": "Gate" }
+  ] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "User", "Gate"] }],
+  // 자동 요청 기록은 주소를 통째로 남긴다. MCP 주소에는 토큰이 들어 있으므로 끈다. 서버가 직접 쓰는 기록만 남는다.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  "vars": { "OPERATOR_NAME": "", "CONTACT_EMAIL": "" }
+}

@@ -1,0 +1,67 @@
+*{box-sizing:border-box}
+body{width:360px;margin:0;padding:14px;font:15px/1.5 system-ui,sans-serif;color:#13233f;background:#fff}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+button{font:inherit;font-weight:600;border:1.5px solid #d3dce7;background:#fff;color:inherit;border-radius:8px;min-height:36px;padding:0 12px;cursor:pointer}
+button.pri{background:#13233f;border-color:#13233f;color:#fff}
+button:hover{opacity:.85}
+button:disabled{opacity:.5;cursor:default}
+input,select{width:100%;font:inherit;border:1.5px solid #d3dce7;border-radius:8px;padding:8px 10px;margin:6px 0 10px;background:#fff;color:inherit}
+label.field{display:block}
+.sub{color:#53647d;font-size:13px;margin:4px 0}
+.card{border:1.5px solid #d3dce7;border-radius:12px;padding:12px;margin-bottom:14px}
+.pilot-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pilot-title{display:flex;align-items:center;gap:6px}
+.badge{font-size:11px;font-weight:700;letter-spacing:.03em;padding:2px 7px;border-radius:999px;background:#e8edf4;color:#3c4f6a}
+.badge[data-phase=RUNNING]{background:#dff3e4;color:#14612b}
+.badge[data-phase=WAITING]{background:#fff0d6;color:#8a5200}
+.badge[data-phase=ERROR],.badge[data-phase=SIGNED_OUT],.badge[data-phase=STOPPED]{background:#fde4e4;color:#9d1c1c}
+.badge[data-phase=IDLE]{background:#e3ecff;color:#1f3f8f}
+.stop{width:100%;margin:10px 0 4px;background:#c62828;border-color:#c62828;color:#fff;font-size:16px;min-height:44px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.row button{min-height:32px;font-size:13px;padding:0 10px}
+#apAlerts{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.alert{border-radius:8px;padding:8px 10px;font-size:13px;border:1.5px solid #d3dce7;background:#f4f7fb}
+.alert[data-kind=limit]{border-color:#e0a800;background:#fff7e0}
+.alert[data-kind=login]{border-color:#c62828;background:#fdecec}
+.alert[data-kind=stopped]{border-color:#c62828;background:#fdecec;font-weight:600}
+.alert[data-kind=error]{border-color:#e08a00;background:#fff3e3}
+.alert .when{display:block;color:#53647d;font-size:11px}
+#apQueue{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+.q{display:flex;justify-content:space-between;gap:8px;font-size:13px;border-top:1px solid #eef2f7;padding:4px 0}
+.q .who{font-weight:600}
+.q .st{color:#53647d;white-space:nowrap}
+.q[data-state=failed_max] .st,.q[data-state=unbound] .st,.q[data-state=need_permission] .st{color:#9d1c1c}
+.q[data-state=ready] .st{color:#14612b}
+details{margin-top:10px;border-top:1px solid #eef2f7;padding-top:8px}
+summary{cursor:pointer;font-weight:600;font-size:13px;color:#2b3e5c}
+.bind{border-top:1px solid #eef2f7;padding:8px 0;display:flex;flex-direction:column;gap:4px}
+.bind .name{font-size:13px;font-weight:600}
+.bind select{margin:0;padding:5px 8px;font-size:13px}
+.bind .bindrow{display:flex;gap:6px}
+.bind .bindrow>*{flex:1}
+.site{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;padding:6px 0;border-top:1px solid #eef2f7}
+.site button{min-height:28px;font-size:12px;padding:0 8px}
+.ok{color:#14612b;font-weight:600}
+#apLog{list-style:none;margin:6px 0 0;padding:0;font-size:12px;color:#3c4f6a;max-height:150px;overflow:auto}
+#apLog li{padding:2px 0;border-bottom:1px solid #f1f4f8}
+#apLog li[data-lvl=error]{color:#9d1c1c}
+#apLog li[data-lvl=warn]{color:#8a5200}
+#apLog li[data-lvl=ok]{color:#14612b}
+#apLog time{color:#8696ad;margin-right:6px}
+.sec{font-size:14px;margin:6px 0 4px;color:#3c4f6a}
+article{border-top:1.5px solid #d3dce7;padding:12px 0}
+article p{margin:2px 0 8px}
+#msg{color:#9a5700;font-weight:600;margin:8px 0 0}
+#msg:empty{display:none}
+#reset{border:0;color:#53647d;font-weight:500;font-size:13px}
+@media(prefers-color-scheme:dark){
+  body{color:#eaf0fa;background:#16213a}
+  button,input,select{background:#16213a;border-color:#31415f;color:#eaf0fa}
+  button.pri{background:#eaf0fa;border-color:#eaf0fa;color:#13233f}
+  .sub,#reset,summary{color:#a3b2ca}
+  .card,article{border-color:#31415f}
+  .badge{background:#243656;color:#c8d6ea}
+  .alert{background:#1d2c48;border-color:#31415f}
+  details,.bind,.site,#apLog li,.q{border-color:#26395a}
+  #msg{color:#ffc46b}
+}

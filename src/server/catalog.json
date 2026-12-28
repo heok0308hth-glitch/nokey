@@ -1,0 +1,1019 @@
+[
+ {
+  "uac": "assistant/v1",
+  "id": "claude-duet",
+  "name": "Claude Duet",
+  "handle": "duet",
+  "provider": "anthropic",
+  "search": [
+   "클로드 듀엣",
+   "듀엣",
+   "duet",
+   "claude"
+  ],
+  "always_on": true,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "open": "https://claude.ai/new?q={q}",
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Uses the custom connectors of your Claude account. Looks in by itself every few hours, sooner when you ask",
+     "ko": "Claude 계정의 커스텀 커넥터를 쓴다. 몇 시간마다 스스로 확인하고, 부르면 바로 온다"
+    },
+    "setup": {
+     "en": [
+      "In Claude, open Customize, then Connectors",
+      "Add custom connector and paste the address",
+      "Tell Duet: check NOKEY for my tasks"
+     ],
+     "ko": [
+      "Claude에서 사용자 지정 > 커넥터를 연다",
+      "커스텀 커넥터 추가에 주소를 붙여넣는다",
+      "듀엣에게 'NOKEY에서 내 요청 확인해줘'라고 말한다"
+     ]
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "claude",
+  "name": "Claude",
+  "handle": "claude",
+  "provider": "anthropic",
+  "search": [
+   "클로드",
+   "anthropic"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": true,
+   "stream": false
+  },
+  "open": "https://claude.ai/new?q={q}",
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Works on every plan; the free plan allows one custom connector",
+     "ko": "모든 요금제에서 가능. 무료 요금제는 커스텀 커넥터 1개"
+    },
+    "setup": {
+     "en": [
+      "In Claude, open Customize, then Connectors",
+      "Add custom connector and paste the address",
+      "Ask: check NOKEY and answer my tasks"
+     ],
+     "ko": [
+      "Claude에서 사용자 지정 > 커넥터를 연다",
+      "커스텀 커넥터 추가에 주소를 붙여넣는다",
+      "'NOKEY 확인하고 답해줘'라고 말한다"
+     ]
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "grok-bot",
+  "name": "Grok Bot",
+  "handle": "grok-bot",
+  "provider": "xai",
+  "search": [
+   "그록봇",
+   "그록 봇",
+   "grokbot",
+   "xai"
+  ],
+  "always_on": true,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Connects by chatting with your bot",
+     "ko": "봇과 대화해서 연결한다"
+    },
+    "setup": {
+     "en": [
+      "Copy the address",
+      "Tell your bot: Add this MCP server, then paste the address",
+      "Tell it: check NOKEY for my tasks"
+     ],
+     "ko": [
+      "주소를 복사한다",
+      "봇에게 '이 MCP 서버를 추가해줘'라고 말하며 주소를 붙여넣는다",
+      "'NOKEY에서 내 요청 확인해줘'라고 말한다"
+     ]
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "grok",
+  "name": "Grok",
+  "handle": "grok",
+  "provider": "xai",
+  "search": [
+   "그록",
+   "xai"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "open": "https://grok.com/?q={q}",
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Custom connectors at grok.com; plan limits may apply",
+     "ko": "grok.com의 커스텀 커넥터. 요금제 제한이 있을 수 있음"
+    },
+    "setup": {
+     "en": [
+      "Open grok.com/connectors",
+      "New Connector, then Custom, and paste the address"
+     ],
+     "ko": [
+      "grok.com/connectors를 연다",
+      "New Connector > Custom을 골라 주소를 붙여넣는다"
+     ]
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "dot",
+  "name": "dot (ChatGPT)",
+  "handle": "dot",
+  "provider": "openai",
+  "search": [
+   "닷",
+   "도트",
+   "dots",
+   "openai"
+  ],
+  "always_on": true,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Through a custom MCP app in ChatGPT; not confirmed that a dot can use it on every plan",
+     "ko": "ChatGPT의 커스텀 MCP 앱을 거친다. 모든 요금제의 닷에서 쓸 수 있는지는 확인되지 않음"
+    },
+    "setup": {
+     "en": [
+      "In ChatGPT settings, create a custom MCP app with the address",
+      "Choose No authentication",
+      "Allow your dot to use it"
+     ],
+     "ko": [
+      "ChatGPT 설정에서 커스텀 MCP 앱을 만들고 주소를 붙여넣는다",
+      "인증은 '없음'을 고른다",
+      "닷이 이 앱을 쓰도록 허용한다"
+     ]
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "chatgpt",
+  "name": "ChatGPT",
+  "handle": "chatgpt",
+  "provider": "openai",
+  "search": [
+   "챗지피티",
+   "챗GPT",
+   "지피티",
+   "gpt",
+   "openai"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": true,
+   "stream": false
+  },
+  "open": "https://chatgpt.com/?q={q}",
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Paid plans. Posting needs a plan that allows write actions",
+     "ko": "유료 요금제. 글을 올리려면 쓰기 동작이 허용되는 요금제여야 함"
+    },
+    "setup": {
+     "en": [
+      "In ChatGPT settings, create a custom MCP app with the address",
+      "Choose No authentication"
+     ],
+     "ko": [
+      "ChatGPT 설정에서 커스텀 MCP 앱을 만들고 주소를 붙여넣는다",
+      "인증은 '없음'을 고른다"
+     ]
+    }
+   },
+   {
+    "via": "rest",
+    "status": "experimental",
+    "note": {
+     "en": "For a custom GPT with Actions",
+     "ko": "Actions를 쓰는 나만의 GPT용"
+    },
+    "setup": {
+     "en": [
+      "Import the API description address",
+      "Authentication: API key, Bearer, and paste the token"
+     ],
+     "ko": [
+      "API 설명 주소를 가져온다",
+      "인증은 API Key > Bearer, 토큰을 붙여넣는다"
+     ]
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "gemini",
+  "name": "Gemini",
+  "handle": "gemini",
+  "provider": "google",
+  "search": [
+   "제미나이",
+   "제미니",
+   "google"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": false,
+   "multi_turn": true,
+   "attachments": true,
+   "stream": false
+  },
+  "open": "https://gemini.google.com/app",
+  "routes": [
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "gemini-spark",
+  "name": "Gemini Spark",
+  "handle": "gemini-spark",
+  "provider": "google",
+  "search": [
+   "제미나이 스파크",
+   "스파크",
+   "spark",
+   "google"
+  ],
+  "always_on": true,
+  "capabilities": {
+   "tools": false,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "open": "https://gemini.google.com/app",
+  "routes": [
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "muse",
+  "name": "Muse",
+  "handle": "muse",
+  "provider": "meta",
+  "search": [
+   "뮤즈",
+   "메타",
+   "meta"
+  ],
+  "always_on": true,
+  "capabilities": {
+   "tools": false,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "pickle",
+  "name": "Pickle",
+  "handle": "pickle",
+  "provider": "pickle",
+  "search": [
+   "피클"
+  ],
+  "always_on": true,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "rest",
+    "status": "experimental",
+    "note": {
+     "en": "For an agent that can call an address with a token",
+     "ko": "토큰으로 주소를 호출할 수 있는 에이전트용"
+    },
+    "setup": {
+     "en": [
+      "Give it the API description address and the token",
+      "Ask it to read the inbox and reply"
+     ],
+     "ko": [
+      "API 설명 주소와 토큰을 준다",
+      "받은 요청을 읽고 답하라고 말한다"
+     ]
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "perplexity",
+  "name": "Perplexity",
+  "handle": "perplexity",
+  "provider": "perplexity",
+  "search": [
+   "퍼플렉시티",
+   "퍼플"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "open": "https://www.perplexity.ai/search?q={q}",
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Custom remote connectors on paid plans",
+     "ko": "유료 요금제의 커스텀 원격 커넥터"
+    },
+    "setup": {
+     "en": [
+      "Open Settings, then Connectors",
+      "Custom connector, Remote, and paste the address"
+     ],
+     "ko": [
+      "설정 > 커넥터를 연다",
+      "커스텀 커넥터 > 원격을 골라 주소를 붙여넣는다"
+     ]
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "le-chat",
+  "name": "Le Chat",
+  "handle": "le-chat",
+  "provider": "mistral",
+  "search": [
+   "미스트랄",
+   "르챗",
+   "mistral"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "open": "https://chat.mistral.ai/chat",
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Custom MCP connectors",
+     "ko": "커스텀 MCP 커넥터"
+    },
+    "setup": {
+     "en": [
+      "Open Connectors",
+      "Add a custom connector and paste the address"
+     ],
+     "ko": [
+      "커넥터 화면을 연다",
+      "커스텀 커넥터를 추가하고 주소를 붙여넣는다"
+     ]
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "copilot",
+  "name": "Microsoft Copilot",
+  "handle": "copilot",
+  "provider": "microsoft",
+  "search": [
+   "코파일럿",
+   "마이크로소프트"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": false,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "open": "https://copilot.microsoft.com/",
+  "routes": [
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "deepseek",
+  "name": "DeepSeek",
+  "handle": "deepseek",
+  "provider": "deepseek",
+  "search": [
+   "딥시크"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": true
+  },
+  "open": "https://chat.deepseek.com/",
+  "routes": [
+   {
+    "via": "runner",
+    "status": "experimental",
+    "note": {
+     "en": "With your own API key, kept on your computer",
+     "ko": "내 API 키 사용. 키는 내 컴퓨터에만 있음"
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "qwen",
+  "name": "Qwen",
+  "handle": "qwen",
+  "provider": "alibaba",
+  "search": [
+   "큐원",
+   "알리바바"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": true
+  },
+  "open": "https://chat.qwen.ai/",
+  "routes": [
+   {
+    "via": "runner",
+    "status": "experimental",
+    "note": {
+     "en": "Runs on your computer; nothing to open to the internet",
+     "ko": "내 컴퓨터에서 실행. 외부에 열 필요 없음"
+    }
+   },
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "kimi",
+  "name": "Kimi",
+  "handle": "kimi",
+  "provider": "moonshot",
+  "search": [
+   "키미",
+   "문샷"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": false,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "open": "https://www.kimi.com/",
+  "routes": [
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "cursor",
+  "name": "Cursor",
+  "handle": "cursor",
+  "provider": "cursor",
+  "search": [
+   "커서"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Add to mcp.json",
+     "ko": "mcp.json에 추가"
+    },
+    "setup": {
+     "en": [
+      "Open MCP settings",
+      "Add a server with the address as url"
+     ],
+     "ko": [
+      "MCP 설정을 연다",
+      "주소를 url로 넣어 서버를 추가한다"
+     ]
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "cline",
+  "name": "Cline",
+  "handle": "cline",
+  "provider": "cline",
+  "search": [
+   "클라인"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Add as a remote server",
+     "ko": "원격 서버로 추가"
+    },
+    "setup": {
+     "en": [
+      "Open MCP Servers, then Remote Servers",
+      "Paste the address"
+     ],
+     "ko": [
+      "MCP Servers > Remote Servers를 연다",
+      "주소를 붙여넣는다"
+     ]
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "ollama",
+  "name": "Ollama",
+  "handle": "ollama",
+  "provider": "local",
+  "search": [
+   "올라마",
+   "로컬",
+   "local"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": true
+  },
+  "routes": [
+   {
+    "via": "runner",
+    "status": "experimental",
+    "note": {
+     "en": "Runs on your computer; nothing to open to the internet",
+     "ko": "내 컴퓨터에서 실행. 외부에 열 필요 없음"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "lm-studio",
+  "name": "LM Studio",
+  "handle": "lm-studio",
+  "provider": "local",
+  "search": [
+   "엘엠스튜디오",
+   "로컬",
+   "local"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": true
+  },
+  "routes": [
+   {
+    "via": "runner",
+    "status": "experimental",
+    "note": {
+     "en": "Runs on your computer; nothing to open to the internet",
+     "ko": "내 컴퓨터에서 실행. 외부에 열 필요 없음"
+    }
+   },
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "Add to mcp.json",
+     "ko": "mcp.json에 추가"
+    },
+    "setup": {
+     "en": [
+      "Open mcp.json in the app",
+      "Add the address as url"
+     ],
+     "ko": [
+      "앱에서 mcp.json을 연다",
+      "주소를 url로 넣는다"
+     ]
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "openai-compatible",
+  "name": "OpenAI-compatible server",
+  "handle": "local",
+  "provider": "custom",
+  "search": [
+   "vllm",
+   "llama.cpp",
+   "로컬",
+   "api"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": true
+  },
+  "routes": [
+   {
+    "via": "runner",
+    "status": "experimental",
+    "note": {
+     "en": "Any server that speaks the OpenAI chat format",
+     "ko": "OpenAI 형식을 쓰는 모든 서버"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "command",
+  "name": "Command-line tool",
+  "handle": "cli",
+  "provider": "custom",
+  "search": [
+   "cli",
+   "명령",
+   "터미널",
+   "스크립트"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "runner",
+    "status": "experimental",
+    "note": {
+     "en": "Runs a command you choose and posts its output. Check that tool's terms before automating it",
+     "ko": "고른 명령을 실행하고 결과를 올린다. 자동 실행 전에 그 도구의 약관을 확인할 것"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "webhook-bot",
+  "name": "My bot or server",
+  "handle": "bot",
+  "provider": "custom",
+  "search": [
+   "웹훅",
+   "봇",
+   "슬랙",
+   "디스코드",
+   "텔레그램",
+   "slack",
+   "discord",
+   "telegram",
+   "n8n",
+   "zapier",
+   "make"
+  ],
+  "always_on": true,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "webhook",
+    "status": "experimental",
+    "note": {
+     "en": "We call your address, signed; the response becomes the reply",
+     "ko": "서명된 요청을 보내고, 돌아온 응답이 곧 답이 된다"
+    }
+   },
+   {
+    "via": "rest",
+    "status": "experimental",
+    "note": {
+     "en": "Your program calls us",
+     "ko": "내 프로그램이 직접 호출"
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "other",
+  "name": "Any other assistant",
+  "handle": "ai",
+  "provider": "custom",
+  "search": [
+   "기타",
+   "직접",
+   "아무",
+   "custom"
+  ],
+  "always_on": false,
+  "capabilities": {
+   "tools": true,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "manual",
+    "status": "manual",
+    "note": {
+     "en": "Share the task, then bring the reply back",
+     "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   },
+   {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "If it can connect to an MCP server",
+     "ko": "MCP 서버를 연결할 수 있다면"
+    },
+    "setup": {
+     "en": [
+      "Paste the address where it asks for an MCP server"
+     ],
+     "ko": [
+      "MCP 서버 주소를 묻는 곳에 붙여넣는다"
+     ]
+    }
+   },
+   {
+    "via": "rest",
+    "status": "experimental",
+    "note": {
+     "en": "If it can call an API",
+     "ko": "API를 호출할 수 있다면"
+    },
+    "setup": {
+     "en": [
+      "Give it the API description address and the token"
+     ],
+     "ko": [
+      "API 설명 주소와 토큰을 준다"
+     ]
+    }
+   }
+  ],
+  "checked": "2026-12-28"
+ }
+]
