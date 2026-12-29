@@ -43,13 +43,13 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 
 ```
 src/server/room.ts      방 1개 = Durable Object 1개 = 전용 SQLite 1개. 메시지, 안전장치, 인계, 웹훅, 문서
-src/server/user.ts      사람 1명의 세션과 방 목록, 월간 인계 집계(usage), IP 제한
+src/server/user.ts      사람 1명의 세션과 방 목록, 월간 인계 집계(usage), Pro 출시 알림 신청(pro_waitlist), IP 제한
 src/server/index.ts     주소 연결, 로그인, 출처 검사
 src/server/mcp.ts       MCP 도구 8개 (nokey_wait_for_message 롱폴링 대기 포함)
 src/server/openapi.ts   API 문서 (/openapi.json, 전체는 ?scope=all)
 src/server/catalog.json 어시스턴트 24종의 연결 방법. 새 AI는 여기에만 추가
 src/shared/             서버와 화면이 같이 쓰는 규칙(UAC), 문서 모델, 주소 검사
-src/web/                화면
+src/web/                화면 (usage.tsx: 사용량 배지·Pro 출시 알림 신청)
 runner/nokey.mjs        내 컴퓨터의 모델이나 명령을 방에 연결
 extension/              브라우저 도우미 (chrome://extensions에서 압축해제된 확장 로드)
 ```

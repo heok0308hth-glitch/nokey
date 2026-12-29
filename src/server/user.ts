@@ -24,7 +24,8 @@ export class User extends DurableObject<Env> {
   private extra() {
     this.sql.exec(`create table if not exists usage(period text primary key, handoffs integer not null default 0);
       create table if not exists usage_events(period text, idem text, at integer, primary key(period, idem));
-      create table if not exists settings(k text primary key, v text);`);
+      create table if not exists settings(k text primary key, v text);
+      create table if not exists pro_waitlist(uid text primary key, email text, note text, created_at integer);`);
   }
   private q(s: string, ...a: any[]): Row[] { return !this.made ? [] : this.sql.exec(s, ...a).toArray() as Row[]; }
 
@@ -69,14 +70,25 @@ export class User extends DurableObject<Env> {
   usage(period: string) {
     if (!this.made) this.schema();
     const plan = this.plan(), handoffs = this.handoffs(period), limit = PLAN_LIMITS[plan] ?? FREE_MONTHLY_HANDOFF_LIMIT;
-    return { plan, period, handoffs, limit, remaining: Math.max(0, limit - handoffs), soft_limit_reached: handoffs >= limit };
+    const pi = this.q("select created_at from pro_waitlist limit 1")[0];
+    return { plan, period, handoffs, limit, remaining: Math.max(0, limit - handoffs), soft_limit_reached: handoffs >= limit, pro_interest: !!pi, pro_interest_at: pi ? Number(pi.created_at) : null };
+  }
+  // ───────── Pro 출시 알림 신청 (PR-4). 결제·가격·자동 승급 없음. 이 계정 DO에 신청 사실만 남긴다.
+  proInterest(note: any): { already: boolean; created_at: number } {
+    if (!this.made) this.schema();
+    const cur = this.q("select created_at from pro_waitlist limit 1")[0];
+    if (cur) return { already: true, created_at: Number(cur.created_at) };
+    const p = this.q("select uid, email from profile limit 1")[0] || {}, at = Date.now();
+    this.q("insert into pro_waitlist(uid, email, note, created_at) values(?,?,?,?)", String(p.uid || ""), str(p.email, 200), str(note, 500), at);
+    return { already: false, created_at: at };
   }
   // 손님 → Google 로그인 전환 때 그 달까지 쌓인 인계 수를 새 계정으로 옮긴다(손님 DO는 곧 지워진다).
-  exportUsage() { return { usage: this.q("select period, handoffs from usage"), events: this.q("select period, idem, at from usage_events") }; }
-  adoptUsage(d: { usage?: Row[]; events?: Row[] }) {
+  exportUsage() { return { usage: this.q("select period, handoffs from usage"), events: this.q("select period, idem, at from usage_events"), waitlist: this.q("select uid, email, note, created_at from pro_waitlist") }; }
+  adoptUsage(d: { usage?: Row[]; events?: Row[]; waitlist?: Row[] }) {
     if (!this.made) this.schema();
     for (const e of (d?.events || []).slice(0, 5000)) if (PERIOD_RE.test(String(e.period)) && e.idem) this.q("insert or ignore into usage_events(period, idem, at) values(?,?,?)", e.period, str(e.idem, 200), Number(e.at) || Date.now());
     for (const u of d?.usage || []) if (PERIOD_RE.test(String(u.period))) this.q("insert into usage(period, handoffs) values(?,?) on conflict(period) do update set handoffs=handoffs+excluded.handoffs", u.period, Number(u.handoffs) || 0);
+    for (const w of (d?.waitlist || []).slice(0, 20)) if (w?.uid) this.q("insert or ignore into pro_waitlist(uid, email, note, created_at) values(?,?,?,?)", String(w.uid), str(w.email, 200), str(w.note, 500), Number(w.created_at) || Date.now());
   }
   async wipe() { await this.ctx.storage.deleteAll(); this.made = false; }
 }

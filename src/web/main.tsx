@@ -8,6 +8,7 @@ import { ago, clock, errText, lang, setLang, t } from "./i18n";
 import { Facts, RoomPanel } from "./panels";
 import { api, ls, onToast, RoomStore, run, toast, useSub, type Msg } from "./store";
 import { Confirm, confirmBox, Field, Icon, IconBtn, Seg, Sheet, Station, status } from "./ui";
+import { SoftLimitNotice, UsageBadge, UsageBody, UsageSheet, useUsage } from "./usage";
 
 let nav: (p: string) => void = () => {};
 const go = (p: string) => { history.pushState(null, "", p); nav(p); };
@@ -27,14 +28,16 @@ function App() {
 // ───────── 첫 화면
 const Logo = () => <span class="logo"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path class="ln lu" d="M8 4v24" /><path class="ln l0" d="M8 8c0 8 10 4 10 12v8" /><circle class="ring l0" cx="18" cy="21" r="5" /><circle class="dot l1" cx="18" cy="21" r="2.2" /></svg>NOKEY</span>;
 function Home({ data, cfg, reload, relang }: { data: any; cfg: any; reload: () => void; relang: (l: "ko" | "en") => void }) {
-  const [goal, setGoal] = useState(""), [busy, setBusy] = useState(false), [acct, setAcct] = useState(false), rooms: any[] = data.rooms || [], me = data.me;
+  const [goal, setGoal] = useState(""), [busy, setBusy] = useState(false), [acct, setAcct] = useState(false), [usg, setUsg] = useState(false), rooms: any[] = data.rooms || [], me = data.me;
+  const { usage, register } = useUsage(!!me);
   const open = async () => { setBusy(true); const r = await run(() => api("POST", "/rooms", { goal: goal.trim(), title: goal.trim().slice(0, 40), lang })); setBusy(false); if (r) go("/r/" + r.room.id); };
   const form = <form class="new" onSubmit={(e) => { e.preventDefault(); void open(); }}><textarea class="in" rows={2} value={goal} maxLength={1000} aria-label={t("goalPh")} placeholder={t("goalEx")} onInput={(e) => setGoal(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void open(); } }} /><button class="btn pri big" disabled={busy}>{t(busy ? "starting" : "start")}</button></form>;
-  return <div class="home"><header><Logo />{me ? <button type="button" class="btn sm ghost" onClick={() => setAcct(true)}>{me.name}</button> : cfg.google && <a class="btn sm" href="/auth/google">{t("google")}</a>}</header>
-    <main>{rooms.length === 0 ? <div class="hero"><div><h1>{t("slogan")}</h1><p class="lead">{t("lede")}</p>{form}<p class="sub">{!me && t("noLogin")}</p></div><Figure /></div>
+  return <div class="home"><header><Logo /><div class="h-r">{me ? <>{usage && <UsageBadge usage={usage} onClick={() => setUsg(true)} />}<button type="button" class="btn sm ghost" onClick={() => setAcct(true)}>{me.name}</button></> : cfg.google && <a class="btn sm" href="/auth/google">{t("google")}</a>}</div></header>
+    <main>{usage?.soft_limit_reached && <SoftLimitNotice usage={usage} register={register} />}{rooms.length === 0 ? <div class="hero"><div><h1>{t("slogan")}</h1><p class="lead">{t("lede")}</p>{form}<p class="sub">{!me && t("noLogin")}</p></div><Figure /></div>
       : <div class="mine"><h1>{t("yourRooms")}</h1><ul>{rooms.map((r) => <li><button type="button" onClick={() => go("/r/" + r.id)}><b>{r.title}</b><span>{t("r_" + r.role)}</span><time>{ago(r.at)}</time></button></li>)}</ul><h2>{t("newRoom")}</h2>{form}</div>}</main>
     <footer><Prefs relang={relang} /><nav><a href="/privacy">{t("privacy")}</a><a href="/terms">{t("terms")}</a></nav></footer>
-    {acct && <Account data={data} cfg={cfg} reload={reload} onClose={() => setAcct(false)} />}</div>;
+    {acct && <Account data={data} cfg={cfg} usage={usage} register={register} reload={reload} onClose={() => setAcct(false)} />}
+    {usg && usage && <UsageSheet usage={usage} register={register} onClose={() => setUsg(false)} />}</div>;
 }
 function Prefs({ relang }: { relang: (l: "ko" | "en") => void }) { const [th, setTh] = useState(ls.get("nk.theme") || "auto"); return <div class="prefs"><Seg label={t("theme")} value={th} onChange={(v) => { setTh(v); ls.set("nk.theme", v === "auto" ? null : v); applyTheme(); }} options={[["auto", t("auto")], ["light", t("light")], ["dark", t("dark")]]} /><Seg label={t("lang")} value={lang} onChange={relang} options={[["ko", "한국어"], ["en", "English"]]} /></div>; }
 // 첫 화면의 그림은 실제 대화 화면과 같은 Rail 부품으로 그린다.
@@ -42,10 +45,11 @@ function Figure() {
   const x = 28, rows: [any, string, string, boolean?][] = [[{ dot: 13, line: -1, segs: [{ x, kind: "out", from: 13, line: 0, dash: false }] }, t("figYou"), t("figAsk")], [{ dot: x, line: 0, swap: 1, segs: [{ x, kind: "swap-in", line: 0 }, { x, kind: "swap-out", line: 1, dash: false }] }, "", t("figMove"), true], [{ dot: x, line: 1, segs: [{ x, kind: "in", line: 1 }] }, "Grok", t("figDone")]];
   return <figure class="fig"><ol class="line">{rows.map(([c, n, b, sw], i) => <li class={"m" + (sw ? " swap" : "")} style={{ paddingLeft: "46px" }}><Rail c={c} w={46} first={!i} /><div class="m-b">{n && <div class="m-h"><b class={i ? "c-l1" : ""}>{n}</b></div>}<p class={sw ? "swap-t" : ""}>{b}</p></div></li>)}</ol><figcaption>{t("figCap")}</figcaption></figure>;
 }
-function Account({ data, cfg, reload, onClose }: { data: any; cfg: any; reload: () => void; onClose: () => void }) {
+function Account({ data, cfg, usage, register, reload, onClose }: { data: any; cfg: any; usage: any; register: (note?: string) => Promise<boolean>; reload: () => void; onClose: () => void }) {
   const [name, setName] = useState(data.me.name), guest = data.me.provider === "guest", inapp = /; wv\)|FBAN|FBAV|Instagram|KAKAOTALK|Line\//i.test(navigator.userAgent);
   return <Sheet title={t("account")} onClose={onClose}><Field label={t("yourName")}><input class="in" value={name} maxLength={40} onInput={(e) => setName(e.currentTarget.value)} onBlur={() => name.trim() && name !== data.me.name && run(async () => { await api("PATCH", "/me", { name }); reload(); toast(t("saved")); })} /></Field>
     {guest ? <><p class="lead">{t("keepGuest")}</p>{cfg.google && <><a class="btn pri" href="/auth/google">{t("google")}</a>{inapp && <p class="sub">{t("inapp")}</p>}</>}</> : <p class="sub">{data.me.email}</p>}
+    {usage && <section class="sec"><h3>{t("usageTitle")}</h3><UsageBody usage={usage} register={register} /></section>}
     <section class="sec"><h3>{t("devices")}</h3><ul class="ppl">{data.sessions.map((s: any) => <li><span>{(s.ua.match(/(Edg|OPR|SamsungBrowser|Chrome|Firefox|Safari)\//)?.[1] || "Browser") + ", " + (s.ua.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || "")}</span><span class="r">{s.id === data.me.session ? t("thisDevice") : clock(s.last)}</span></li>)}</ul></section>
     <div class="row wrap">{data.sessions.length > 1 && <button type="button" class="btn" onClick={() => run(async () => { await api("DELETE", "/me/sessions/others"); reload(); })}>{t("endOthers")}</button>}{!guest && <button type="button" class="btn" onClick={() => run(async () => { await api("DELETE", "/session"); location.href = "/"; })}>{t("signOut")}</button>}<button type="button" class="btn bad" onClick={async () => { if (await confirmBox(t("delAccountQ"), t("delAccount"))) void run(async () => { await api("DELETE", "/me"); try { localStorage.clear(); } catch { /* 저장이 막힌 브라우저 */ } location.href = "/"; }); }}>{t("delAccount")}</button></div></Sheet>;
 }
@@ -66,7 +70,9 @@ function Share({ me }: { me: any }) {
 // ───────── 방
 type Tab = "chat" | "doc" | "facts" | "room";
 function Room({ id, catalog, me }: { id: string; catalog: any[]; me: any }) {
-  const s = useMemo(() => new RoomStore(id), [id]), [tab, setTab] = useState<Tab>("chat"), [doc, setDoc] = useState<string | null>(null), [add, setAdd] = useState(false); useSub(s);
+  const s = useMemo(() => new RoomStore(id), [id]), [tab, setTab] = useState<Tab>("chat"), [doc, setDoc] = useState<string | null>(null), [add, setAdd] = useState(false), [usg, setUsg] = useState(false); useSub(s);
+  const signed = !!me?.me, { usage, refresh, register } = useUsage(signed), handoffs = s.messages.filter((m) => m.kind === "handoff").length;
+  useEffect(() => { if (signed) refresh(); }, [handoffs, signed]);
   useEffect(() => {
     void s.load(); const wake = () => { if (document.visibilityState === "visible") s.wake(); }; addEventListener("online", wake); document.addEventListener("visibilitychange", wake);
     s.onReply = async (m) => { if (document.visibilityState === "visible" || ls.get("nk.notify") !== "1" || !("Notification" in window) || Notification.permission !== "granted") return; const o = { body: m.body.slice(0, 140), tag: s.id, data: "/r/" + s.id, icon: "/icon-192.png" }, title = m.name ? `${m.name}, ${s.room.title}` : s.room.title; const sw = await navigator.serviceWorker?.getRegistration(); if (sw) void sw.showNotification(title, o); else new Notification(title, o); };
@@ -80,12 +86,14 @@ function Room({ id, catalog, me }: { id: string; catalog: any[]; me: any }) {
   const jump = (mid: string, did?: string) => { if (did) { setDoc(did); setTab("doc"); return; } setTab("chat"); setTimeout(() => { const e = document.getElementById(mid); if (!e) return; e.scrollIntoView({ block: "center" }); e.classList.add("hit"); setTimeout(() => e.classList.remove("hit"), 1600); }, 60); };
   const side: Exclude<Tab, "chat"> = tab === "chat" ? "doc" : tab, tabs: [Tab, string][] = [["chat", "chat"], ["doc", "doc"], ["facts", "fact"], ["room", "gear"]], pend = s.openTasks().filter((x) => s.agent(x.agent_id)?.via === "manual" || ["failed", "limited"].includes(x.status)).length + s.approvals.length;
   return <div class={"app t-" + tab}>
-    <header class="top"><IconBtn n="back" label={t("home")} onClick={() => go("/")} /><div class="top-t"><h1>{s.room.title}</h1><p>{s.room.goal}</p></div>{s.canEdit() && !s.room.guards.stopped && <button type="button" class="btn sm stop-b" onClick={() => run(() => api("PATCH", s.path("/guards"), { stopped: true }))}><Icon n="stop" s={16} />{t("pause")}</button>}
+    <header class="top"><IconBtn n="back" label={t("home")} onClick={() => go("/")} /><div class="top-t"><h1>{s.room.title}</h1><p>{s.room.goal}</p></div><div class="top-r">{usage && <UsageBadge usage={usage} onClick={() => setUsg(true)} short />}{s.canEdit() && !s.room.guards.stopped && <button type="button" class="btn sm stop-b" onClick={() => run(() => api("PATCH", s.path("/guards"), { stopped: true }))}><Icon n="stop" s={16} />{t("pause")}</button>}</div>
       <div class="riders">{s.agents.map((a) => { const st = status(a, busy(a.id)); return <button type="button" class={"rider s-" + st} onClick={() => { if (a.enabled && s.canEdit()) { setTab("chat"); setTimeout(() => dispatchEvent(new CustomEvent("nk:mention", { detail: a.handle })), 30); } else setTab("room"); }}><Station name={a.name} line={a.line} s={26} ring={st} /><span><b>{a.name}</b><small>{t("s_" + st)}</small></span></button>; })}{s.canEdit() && <button type="button" class="rider plus" onClick={() => setAdd(true)}><span class="st plus"><Icon n="plus" s={16} /></span><span><b>{t("addAi")}</b></span></button>}</div>
       {s.state === "offline" && <p class="off" role="status">{t("offline")}</p>}</header>
+    {usage?.soft_limit_reached && <SoftLimitNotice usage={usage} register={register} />}
     <main class="body"><Chat s={s} active={tab === "chat"} catalog={catalog} onAdd={() => setAdd(true)} onDoc={toDoc} /><div class="side"><nav class="tabs3">{tabs.slice(1).map(([k]) => <button type="button" aria-current={side === k} class={side === k ? "on" : ""} onClick={() => setTab(k)}>{t(k)}</button>)}</nav>{side === "doc" ? <Docs s={s} cur={doc} setCur={setDoc} /> : side === "facts" ? <Facts s={s} /> : <RoomPanel s={s} catalog={catalog} onAdd={() => setAdd(true)} onJump={jump} />}</div></main>
     <nav class="tabs" aria-label={t("room")}>{tabs.map(([k, i]) => <button type="button" aria-current={tab === k} class={tab === k ? "on" : ""} onClick={() => setTab(k)}><Icon n={i} s={22} /><span>{t(k)}</span>{k === "chat" && pend > 0 && tab !== "chat" && <i class="badge">{pend}</i>}</button>)}</nav>
     {add && <AddAgent s={s} catalog={catalog} onClose={() => setAdd(false)} />}
+    {usg && usage && <UsageSheet usage={usage} register={register} onClose={() => setUsg(false)} />}
   </div>;
 }
 

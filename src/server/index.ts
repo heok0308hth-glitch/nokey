@@ -92,6 +92,13 @@ async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Res
     if (m === "DELETE") { if (me) await userStub(env, me.uid).closeSession(me.session); return send(ok({ signed_out: true }), { "Set-Cookie": setCookie(req, "nk", "", 0) }); }
   }
   if (s[0] === "me") {
+    // PR-4: Pro 출시 알림 신청(대기 명단). 결제·가격 청구·자동 승급 없음. 로그인한 사람(Google·손님 공통)만.
+    if (m === "POST" && s[1] === "pro-interest" && !s[2]) {
+      if (!me) return send({ status: 401, body: { ok: false, error: "auth_required" } });
+      const b = await body(req, 4000); if (b.no) return send(b.no);
+      const r = await userStub(env, me.uid).proInterest(b.v.note);
+      return send(ok(r.already ? { ok: true, registered: true, already: true, created_at: r.created_at } : { ok: true, registered: true, created_at: r.created_at }));
+    }
     // PR-3: 이번 달(UTC YYYY-MM) 인계 수·요금제·소프트 한도. 로그인한 사람(Google·손님 공통)만.
     if (m === "GET" && s[1] === "usage" && !s[2]) {
       if (!me) return send({ status: 401, body: { ok: false, error: "auth_required" } });

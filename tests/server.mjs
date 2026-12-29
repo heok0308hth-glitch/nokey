@@ -159,6 +159,31 @@ try {
   const pr3u21 = await pr3Usage();
   check("handoffs 21(>20) 이어도 handoff 200 · 새 task 생성 · soft true (하드 차단 없음)", pr3Over.status === 200 && pr3OverNew?.agent_id === pr3C.id && pr3u21.handoffs === 21 && pr3u21.remaining === 0 && pr3u21.soft_limit_reached === true, { s: pr3Over.status, h: pr3u21.handoffs, soft: pr3u21.soft_limit_reached });
 
+  section("Pro 출시 알림 신청 (PR-4)");
+  const pr4Anon = new User("Anon4"), pr4AnonRes = await pr4Anon.post("/v1/me/pro-interest", {});
+  check("미인증 POST /v1/me/pro-interest → 401 {ok:false, error:'auth_required'}", pr4AnonRes.status === 401 && pr4AnonRes.body?.ok === false && pr4AnonRes.body?.error === "auth_required", pr4AnonRes);
+  const pr4Doc = await (await fetch(BASE + "/openapi.json?scope=all")).json();
+  check("OpenAPI ?scope=all 에 POST /v1/me/pro-interest 명세", !!pr4Doc.paths["/v1/me/pro-interest"]?.post);
+  const U4 = new User("Uma"); await U4.room("Pro 알림 신청 시험", { lang: "ko" });
+  const pr4u0 = (await U4.get("/v1/me/usage")).body;
+  check("신규 사용자 usage 에 pro_interest:false · pro_interest_at:null", pr4u0.pro_interest === false && pr4u0.pro_interest_at === null && pr4u0.handoffs === 0, pr4u0);
+  const pr4First = await U4.post("/v1/me/pro-interest", { note: "팀으로 쓰고 싶어요" });
+  check("첫 POST /v1/me/pro-interest → 200 {ok:true, registered:true, created_at} (already 없음)", pr4First.status === 200 && pr4First.body?.ok === true && pr4First.body?.registered === true && typeof pr4First.body?.created_at === "number" && pr4First.body?.already === undefined, pr4First.body);
+  const pr4u1 = (await U4.get("/v1/me/usage")).body;
+  check("usage 에 pro_interest:true · pro_interest_at = created_at · plan free · handoffs 0 유지", pr4u1.pro_interest === true && pr4u1.pro_interest_at === pr4First.body.created_at && pr4u1.plan === "free" && pr4u1.handoffs === 0 && pr4u1.limit === 20, pr4u1);
+  const pr4Again = await U4.post("/v1/me/pro-interest", { note: "두 번째" });
+  check("재호출 멱등 → 200 {ok:true, registered:true, already:true, created_at 같음}", pr4Again.status === 200 && pr4Again.body?.ok === true && pr4Again.body?.registered === true && pr4Again.body?.already === true && pr4Again.body?.created_at === pr4First.body.created_at, pr4Again.body);
+  const pr4Empty = await U4.post("/v1/me/pro-interest", {});
+  check("본문 빈 객체(note 없음)도 200 멱등 already:true", pr4Empty.status === 200 && pr4Empty.body?.already === true && pr4Empty.body?.created_at === pr4First.body.created_at, pr4Empty.body);
+  const pr4Other = (await pr3Other.get("/v1/me/usage")).body;
+  check("다른 사용자의 pro_interest 는 false 그대로 (사용자별 격리)", pr4Other.pro_interest === false && pr4Other.pro_interest_at === null, pr4Other);
+  const pr4Soft = await U3.post("/v1/me/pro-interest", {}), pr4SoftU = (await U3.get("/v1/me/usage")).body;
+  check("한도 도달 사용자(soft_limit_reached true)도 신청 가능 · handoffs 21 그대로 · plan free 그대로", pr4Soft.status === 200 && pr4Soft.body?.registered === true && pr4SoftU.pro_interest === true && pr4SoftU.soft_limit_reached === true && pr4SoftU.handoffs === 21 && pr4SoftU.plan === "free", { r: pr4Soft.body, u: pr4SoftU });
+  const pr4Big = await U4.post("/v1/me/pro-interest", { note: "x".repeat(5000) });
+  check("본문 4KB 초과 → 413 too_large", pr4Big.status === 413, pr4Big.status);
+  const pr4Bad = await fetch(BASE + "/v1/me/pro-interest", { method: "POST", headers: { Origin: BASE, Cookie: U4.cookie, "Content-Type": "application/json" }, body: "{nope" });
+  check("잘못된 JSON → 400 invalid_json", pr4Bad.status === 400 && (await pr4Bad.json())?.error?.code === "invalid_json", pr4Bad.status);
+
   section("웹훅 (C-05)");
   const W = new User("Will"); await W.room(); let got = [], mode = "ok"; const hk = await hook((q, r, b) => { got.push({ h: q.headers, b }); if (mode === "ok") r.end(JSON.stringify({ kind: "evidence", text: "42 people", refs: ["https://example.com/a", "javascript:alert(1)"] })); else if (mode === "429") { r.writeHead(429, { "Retry-After": "7200" }); r.end(); } else if (mode === "500") { r.writeHead(500); r.end(); } else if (mode === "redir") { r.writeHead(302, { Location: "http://169.254.169.254/" }); r.end(); } });
   const wb = await W.agent("Bot", { via: "webhook", webhook_url: hk.url }); const bk = await W.agent("Backup", { provider: "z" }); await agent(bk.token, "GET", "/inbox"); const wq = await W.say("@bot how many?");

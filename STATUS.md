@@ -34,7 +34,7 @@
 | 실제 AI 앱 왕복 (CTK L3) | 0종 확인. 화면에 '실제 앱에서는 아직 확인 전'으로 표시됨 |
 | 확장 Auto-Pilot 실제 로그인 사이트 검증 | 미검증. 모의 사이트 DOM·모의 NOKEY 서버 E2E까지 확인 (단위 99·DOM 26·E2E 39 통과). 타임아웃 뒤 중복 전송은 전송 락(submitted) + 읽기 전용 재읽기(resume)로 차단, 한도 오판은 한도 안내문·배너만 한도로 보는 규칙(PR-2)으로 차단 |
 | 실제 서버 배포, 실제 Google 로그인 | 모의 환경에서만 확인. 배포에 계정이 필요 |
-| 결제, 팀 요금제 (P2-4, P2-5) | 없음 |
+| 결제, 팀 요금제 (P2-4, P2-5) | 없음. 결제·가격·자동 승급은 없고, Pro 출시 알림 신청(대기 명단)만 있다 |
 | 외부 도구 연결: GitHub, Drive, Notion (P2-2) | 없음 |
 | 이메일로 연결 | 없음. 도메인이 필요 |
 | 폰이 잠겼을 때 알림 | 없음. 화면이 열려 있을 때만 알림 |
@@ -44,3 +44,5 @@
 MCP로 연결한 AI는 스스로 확인하러 올 때 답합니다. 다만 연결을 열어 둔 AI는 `nokey_wait_for_message` 롱폴링 도구(최대 55초)로 새 메시지·작업이 올라오는 순간(수십~수백 ms) 깨어나며, 모든 MCP 도구 응답 끝에 대기 작업 수(`pending_tasks`)와 `next_action`을 붙여 보냅니다. `GET /mcp/<토큰>` + `Accept: text/event-stream`으로 JSON-RPC `notifications/message` 푸시 스트림도 엽니다. 클라이언트가 연결을 완전히 닫은 상태에서는 어떤 서버도 그 앱을 깨울 수 없습니다(재접속 시 `nokey_get_inbox`·`nokey_wait_for_message`가 미수신 작업을 즉시 돌려줍니다).
 
 월간 인계 집계: 방 소유자별로 UTC 월(`YYYY-MM`)마다 실제 인계(`handoff`)가 일어난 횟수를 셉니다. `GET /v1/me/usage`가 `{ plan: "free", period, handoffs, limit: 20, remaining, soft_limit_reached }`를 돌려주고 미인증은 401 `{ ok: false, error: "auth_required" }`입니다. 결제 연동 전이라 한도는 차단이 아니라 `soft_limit_reached` 표시일 뿐이며 인계는 그대로 동작합니다. 같은 방·같은 작업의 중복 호출은 그 달에 한 번만 셉니다. 손님 → Google 로그인 전환 때 쌓인 집계는 새 계정으로 옮겨집니다.
+
+웹 사용량 배지·Pro 출시 알림 신청(PR-4): 로그인한 사람(Google·손님 공통)의 첫 화면과 방 머리글에 `GET /v1/me/usage`의 실제 값만으로 `이번 달 인계 2/20` 배지를 띄운다. 배지를 누르면(계정 시트에도 같은 내용) 기간(`YYYY-MM`, UTC)·요금제(무료 베타)·남은 횟수와 무료 베타 안내가 나오고, `Pro 출시 알림 신청` 버튼이 `POST /v1/me/pro-interest { note? }`를 한 번 보내 계정에 기록한다(처음 `{ ok:true, registered:true, created_at }`, 다시 부르면 `{ ok:true, registered:true, already:true, created_at }`으로 멱등). 신청 여부는 `GET /v1/me/usage`의 `pro_interest`·`pro_interest_at`로 다시 읽어 새로고침 뒤에도 유지된다. `soft_limit_reached`가 참이면 방과 첫 화면에 비차단 안내 배너(`무료 베타 월 20회 인계를 모두 사용했습니다. 현재도 계속 이용할 수 있습니다.`)와 같은 신청 버튼을 띄우고, 이용은 막지 않는다. 결제·가격 청구·요금제 변경은 없다.
