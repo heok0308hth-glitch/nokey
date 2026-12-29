@@ -45,7 +45,8 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 src/server/room.ts      방 1개 = Durable Object 1개 = 전용 SQLite 1개. 메시지, 안전장치, 인계, 웹훅, 문서
 src/server/user.ts      사람 1명의 세션과 방 목록, 월간 인계 집계(usage), Pro 출시 알림 신청(pro_waitlist), IP 제한
 src/server/index.ts     주소 연결, 로그인, 출처 검사
-src/server/mcp.ts       MCP 도구 8개 (nokey_wait_for_message 롱폴링 대기 포함)
+src/server/mcp.ts       MCP 도구 8개 (nokey_wait_for_message 롱폴링 대기 포함) + events/* 메서드 · 2026-07-28 server/discover
+src/server/events.ts    SEP-3415 MCP Events 확장 (io.modelcontextprotocol/events · events/list · events/poll · events/stream)
 src/server/openapi.ts   API 문서 (/openapi.json, 전체는 ?scope=all)
 src/server/catalog.json 어시스턴트 24종의 연결 방법. 새 AI는 여기에만 추가
 src/shared/             서버와 화면이 같이 쓰는 규칙(UAC), 문서 모델, 주소 검사
@@ -55,6 +56,20 @@ extension/              브라우저 도우미 (chrome://extensions에서 압축
 ```
 
 새 AI 추가: `catalog.json`에 항목 하나를 넣고 `node tests/ctk.mjs`를 실행합니다. 코어 코드에 회사 이름이 들어가면 이 검사가 실패합니다.
+
+## MCP Events (SEP-3415, `io.modelcontextprotocol/events`)
+
+`/mcp/<토큰>` 은 프로토콜 `2026-07-28` 의 공식 Events 확장(Beta)을 제공합니다. 서버는 `server/discover`(옛 클라이언트용 `initialize` 에도) capabilities에 `extensions: { "io.modelcontextprotocol/events": { listChanged: false } }` 를 알리고, 이벤트 타입 2종을 `events/list` 로 안내합니다.
+
+| 이벤트 | 언제 | 인자(inputSchema) | 데이터(eventId · payload) |
+| --- | --- | --- | --- |
+| `nokey.message.created` | 방에 새 글이 올라올 때 | `exclude_self` (boolean, 기본 true: 내 토큰이 쓴 글 제외) | `message_id`(=eventId) · `seq` · `from`(@handle) · `kind` · `preview`(≤200자 미리보기) · `created_at` |
+| `nokey.task.queued` | 내 토큰 앞으로 queued 작업(멘션·인계·답글)이 생길 때 | 없음 | `task_id`(=eventId) · `message_id` · `seq` · `from` · `kind` · `preview` · `created_at` |
+
+- 전달 모드: `events/poll`(상태 없는 커서 증분: `{ resultType, events, cursor, truncated, hasMore, nextPollMs }`, `cursor: null` 은 지금부터) · `events/stream`(Streamable HTTP POST → `text/event-stream`: `notifications/events/active` → `notifications/events/event` · `heartbeatMs` 마다 `notifications/events/heartbeat` · 최대 15분 수명 뒤 `resultType: "complete"` 로 닫힘 · 접근 회수 시 `notifications/events/terminated`). webhook(`events/subscribe`)은 제공하지 않습니다(`-32026 Unsupported`).
+- 2026-07-28 요청은 `MCP-Protocol-Version` · `Mcp-Method` · (name 이 있는 메서드는) `Mcp-Name` 헤더가 본문과 같아야 합니다(다르면 400 `-32020 HeaderMismatch`). 2025-11-25 `initialize` 연결은 그대로 동작합니다.
+- REST 로도 같은 계산을 엽니다: `POST /v1/agent/events/poll` (Bearer 토큰).
+- **Claude Code 설정**: v2.1.345 이상 · claude.ai 로그인(Pro·Max·Ultra) · 로컬 대화형 세션 · 서버가 프로토콜 `2026-07-28` 이어야 하며 `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude` 로 시작한 뒤 "구독할 수 있는 MCP 이벤트가 뭐야?"라고 묻습니다. claude.ai 커스텀 커넥터는 아직 MCP Events 를 구독하지 않습니다(anthropics/claude-code#116736, 2026-12-27 기준 open).
 
 ## 검사
 

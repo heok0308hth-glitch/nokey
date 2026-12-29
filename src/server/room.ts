@@ -7,6 +7,7 @@ import { KINDS, LIMIT_CONFIDENCE, MAX_BODY, RULES, cleanRefs, detectLimit, estim
 import { applyOps, fromLegacy, fromMarkdown, insert, readBlocks, root, toMarkdown, type Block, type Op } from "../shared/blocks";
 import { HANDLE_RE, mentions, resolveMention, safeOutbound, safeUrl, toHandle } from "../shared/safe";
 import { b64, err, hmac, id, int, json, ok, periodOf, rand, sha, str, type Env, type Res, type Row } from "./util";
+import { EV_MESSAGE, EV_TASK, E, K_SUB, POLL_ACTIVE_MS, POLL_IDLE_MS, STREAM_HEARTBEAT_DEFAULT_MS, STREAM_HEARTBEAT_MAX_MS, STREAM_HEARTBEAT_MIN_MS, STREAM_MAX, STREAM_MAX_MS, REPLAY_MAX, checkArgs, decodeCursor, encodeCursor, messageOccurrence, taskOccurrence, rpcError, type RpcError } from "./events";
 
 type P = { k: "user" | "agent"; id: string; handle: string; name: string; role: string; row: Row };
 export type Call = { auth: { uid?: string; token?: string }; method: string; path: string[]; query: Record<string, string>; body: any; idem?: string; origin: string };
@@ -48,6 +49,8 @@ export class Room extends DurableObject<Env> {
   // 실시간 대기(롱폴링)와 SSE 알림 스트림. 메모리에만 있다가 DO가 내려가면 함께 사라진다(클라이언트가 다시 연결).
   private waiters: { agent: string; finish: (why: "woken" | "timeout" | "superseded") => void }[] = [];
   private streams: { agent: string; push: (data: any) => void; close: () => void }[] = [];
+  // SEP-3415 events/stream (push) 구독. 메모리에만 있고 클라이언트가 끊으면 사라진다.
+  private evStreams: { agent: string; handle: string; name: string; excludeSelf: boolean; push: (seq: number, type: string, data: any) => void; end: (error: RpcError) => void }[] = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -69,6 +72,7 @@ export class Room extends DurableObject<Env> {
     const e = this.one("insert into events(type,data,at) values(?,?,?) returning seq", type, JSON.stringify(data), Date.now())!;
     if (e.seq % 200 === 0) this.q("delete from events where seq < ?", e.seq - EVENTS_KEEP);
     this.broadcast({ t: "ev", seq: e.seq, type, data });
+    this.pushEventStreams(e.seq, type, data);
   }
   private broadcast(o: any, except?: WebSocket) {
     const s = JSON.stringify(o);
@@ -169,6 +173,7 @@ export class Room extends DurableObject<Env> {
     const uids = this.q("select uid from members").map((m) => m.uid), rid = this.get("id");
     for (const w of [...this.waiters]) { const i = this.waiters.indexOf(w); if (i >= 0) this.waiters.splice(i, 1); w.finish("superseded"); }
     for (const st of [...this.streams]) { const i = this.streams.indexOf(st); if (i >= 0) this.streams.splice(i, 1); try { st.close(); } catch { /* 이미 닫힘 */ } }
+    this.terminateEventStreams(null, "Room deleted");
     for (const ws of this.ctx.getWebSockets()) ws.close(4004, "room deleted");
     await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll();
     this.docs.clear(); this.dirty.clear(); this.made = false;
@@ -201,7 +206,7 @@ export class Room extends DurableObject<Env> {
     if (!this.get("id")) return err(404, "not_found", "Not found");
     const p = await this.who(c.auth);
     if (!p) return c.auth.token ? err(401, "invalid_token", "Token is invalid, expired or revoked") : err(404, "not_found", "Not found");
-    const lim = this.limitRate(p.id + (c.method === "GET" ? "r" : "w"), c.method === "GET" ? 240 : 90); if (lim) return lim;
+    const lim = this.limitRate(p.id + (c.method === "GET" || (c.path[0] === "events" && c.path[1] === "poll") ? "r" : "w"), c.method === "GET" || (c.path[0] === "events" && c.path[1] === "poll") ? 240 : 90); if (lim) return lim;
     const r = p.k === "agent" ? await this.agentApi(p, c) : await this.userApi(p, c);
     this.arm();
     return r;
@@ -258,10 +263,11 @@ export class Room extends DurableObject<Env> {
         for (const t of this.q(`select * from tasks where agent_id=? and status in ${OPEN}`, g.id)) this.setTask(t.id, "cancelled");
         this.q("delete from tokens where agent_id=?", g.id); this.q("delete from outbox where agent_id=?", g.id); this.q("delete from agents where id=?", g.id);
         for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "revoked");
+        this.terminateEventStreams(g.id, "Agent removed");
         this.audit(p.handle, "agent.remove", g.handle); this.emit("agent.gone", { id: g.id }); return ok({ deleted: true });
       }
-      if (d === "token" && m === "POST") { this.q("delete from tokens where agent_id=?", g.id); for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "rotated"); this.audit(p.handle, "agent.token", g.handle); return ok({ connect: await this.issue(g, c.origin) }); }
-      if (d === "token" && m === "DELETE") { this.q("delete from tokens where agent_id=?", g.id); for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "revoked"); this.audit(p.handle, "agent.revoke", g.handle); this.q("update agents set status='invited' where id=?", g.id); this.emitAgent(g.id); return ok({ revoked: true }); }
+      if (d === "token" && m === "POST") { this.q("delete from tokens where agent_id=?", g.id); for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "rotated"); this.terminateEventStreams(g.id, "Token rotated"); this.audit(p.handle, "agent.token", g.handle); return ok({ connect: await this.issue(g, c.origin) }); }
+      if (d === "token" && m === "DELETE") { this.q("delete from tokens where agent_id=?", g.id); for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "revoked"); this.terminateEventStreams(g.id, "Access revoked"); this.audit(p.handle, "agent.revoke", g.handle); this.q("update agents set status='invited' where id=?", g.id); this.emitAgent(g.id); return ok({ revoked: true }); }
       if (d === "limit" && m === "POST") return await this.limited(g, normalizeLimit({ ...body, confidence: 1 }, Date.now()), p.handle);
       if (d === "ready" && m === "POST") { this.q("update agents set status='ready', retry_at=null, last_error=null where id=?", g.id); this.emitAgent(g.id); return ok({ agent: this.agentPub(this.one("select * from agents where id=?", g.id)!) }); }
     }
@@ -355,6 +361,7 @@ export class Room extends DurableObject<Env> {
     if (["ask", "balanced", "free"].includes(b.freedom)) this.q("update agents set freedom=? where id=?", b.freedom, g.id);
     if (["read", "suggest", "write"].includes(b.docs)) this.q("update agents set docs=? where id=?", b.docs, g.id);
     if (b.enabled !== undefined) this.q("update agents set enabled=? where id=?", b.enabled ? 1 : 0, g.id);
+    if (b.enabled === false) this.terminateEventStreams(g.id, "Agent disabled");
     if (b.move === -1 || b.move === 1) {
       const o = this.one(b.move < 0 ? "select * from agents where pos<? order by pos desc limit 1" : "select * from agents where pos>? order by pos limit 1", g.pos);
       if (o) { this.q("update agents set pos=? where id=?", o.pos, g.id); this.q("update agents set pos=? where id=?", g.pos, o.id); this.emitAgent(o.id); }
@@ -658,6 +665,119 @@ export class Room extends DurableObject<Env> {
     return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no", "Access-Control-Allow-Origin": "*" } });
   }
 
+  // ───────── SEP-3415 MCP Events (io.modelcontextprotocol/events): poll · push
+  private headSeq(): number { return this.one("select max(seq) s from events")?.s || 0; }
+  private streamOccurrence(room: string, p: P, name: string, ex: boolean, type: string, data: any): any | null {
+    if (name === EV_MESSAGE) {
+      if (type !== "message" || !data || typeof data !== "object") return null;
+      if (ex && data.who === "ai" && data.handle === p.handle) return null;
+      return messageOccurrence(room, data, name);
+    }
+    if (name === EV_TASK) {
+      if (type !== "task" || !data || data.agent_id !== p.id || data.status !== "queued") return null;
+      const m = this.one("select * from messages where id=?", data.message_id);
+      return taskOccurrence(room, data, m ? this.msgPub(m) : null, name);
+    }
+    return null;
+  }
+  private pushEventStreams(seq: number, type: string, data: any) {
+    if (!this.evStreams.length) return;
+    for (const s of [...this.evStreams]) {
+      try {
+        if (type === "message" && s.name === EV_MESSAGE) { if (s.excludeSelf && data?.who === "ai" && data?.handle === s.handle) continue; s.push(seq, type, data); }
+        else if (type === "task" && s.name === EV_TASK) { if (data?.agent_id !== s.agent || data?.status !== "queued") continue; s.push(seq, type, data); }
+      } catch { /* 끊긴 스트림은 그쪽 cancel 에서 정리한다 */ }
+    }
+  }
+  private terminateEventStreams(agentId: string | null, reason: string) {
+    for (const s of [...this.evStreams]) {
+      if (agentId && s.agent !== agentId) continue;
+      try { s.end(rpcError(E.Forbidden, "Forbidden", { reason })); } catch { /* 이미 닫힘 */ }
+    }
+  }
+  // events/poll — 상태 없는 증분 조회. cursor:null 은 "지금부터"(이력을 보내지 않고 새 커서만 돌려준다).
+  private pollEvents(p: P, b: { name: string; exclude_self: boolean; cursorSeq: number | null; maxAgeMs: number | null; maxEvents: number }) {
+    const room = this.get("id"), name = b.name, ex = b.exclude_self;
+    const head = this.headSeq(), lo = this.one("select min(seq) a from events")?.a || 0;
+    if (b.cursorSeq === null) return { events: [], cursor: encodeCursor(head), truncated: false, hasMore: false, nextPollMs: POLL_IDLE_MS };
+    let truncated = false, start = b.cursorSeq;
+    if (start > head) { start = head; truncated = true; } else if (lo && start < lo - 1) { start = lo - 1; truncated = true; }
+    let floor = 0;
+    if (b.maxAgeMs !== null) { floor = Date.now() - b.maxAgeMs; if (this.one("select 1 x from events where seq>? and seq<=? and at<? limit 1", start, head, floor)) truncated = true; }
+    const rows = this.q("select seq, type, data from events where seq>? and seq<=? and at>=? order by seq limit 4001", start, head, floor);
+    const out: any[] = [], seqs: number[] = []; let hasMore = false;
+    for (const r of rows.slice(0, 4000)) {
+      const occ = this.streamOccurrence(room, p, name, ex, r.type, json(r.data, null));
+      if (!occ) continue;
+      if (out.length >= b.maxEvents) { hasMore = true; break; }
+      out.push(occ); seqs.push(r.seq);
+    }
+    let cursor = encodeCursor(head);
+    if (hasMore) cursor = encodeCursor(seqs[seqs.length - 1]);
+    else if (rows.length > 4000) { cursor = encodeCursor(rows[3999].seq); hasMore = true; }
+    return { events: out, cursor, truncated, hasMore, nextPollMs: out.length ? POLL_ACTIVE_MS : POLL_IDLE_MS };
+  }
+  // events/stream — Streamable HTTP POST 응답 위의 SSE 스트림. 첫 프레임 notifications/events/active,
+  // 이후 notifications/events/event · heartbeat(heartbeatMs 마다), 최대 수명 뒤 StreamEventsResult 로 닫힌다.
+  private eventStream(p: P, r: any): Response {
+    const jh = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
+    const fail = (error: RpcError, status = 200) => new Response(JSON.stringify({ jsonrpc: "2.0", id: r?.id ?? null, error }), { status, headers: jh });
+    const params = r && typeof r === "object" && r.params && typeof r.params === "object" ? r.params : {};
+    const chk = checkArgs(params.name, params.arguments);
+    if (chk.error) return fail(chk.error);
+    if (this.evStreams.length >= STREAM_MAX) return fail(rpcError(E.ResourceExhausted, "ResourceExhausted", { limit: "streams", max: STREAM_MAX }));
+    let cur: number | null = null;
+    if (params.cursor !== undefined && params.cursor !== null) { cur = decodeCursor(params.cursor); if (cur === null) return fail(rpcError(E.InvalidParams, "InvalidParams: cursor is not a cursor issued by this server")); }
+    let maxAgeMs: number | null = null;
+    if (params.maxAgeMs !== undefined && params.maxAgeMs !== null) { if (!Number.isInteger(params.maxAgeMs) || params.maxAgeMs < 0) return fail(rpcError(E.InvalidParams, "InvalidParams: maxAgeMs must be a non-negative integer")); maxAgeMs = params.maxAgeMs; }
+    let hbMs = STREAM_HEARTBEAT_DEFAULT_MS;
+    if (params.heartbeatMs !== undefined && params.heartbeatMs !== null) {
+      if (typeof params.heartbeatMs !== "number" || !Number.isFinite(params.heartbeatMs) || params.heartbeatMs <= 0) return fail(rpcError(E.InvalidParams, "InvalidParams: heartbeatMs must be a positive number"));
+      hbMs = Math.max(STREAM_HEARTBEAT_MIN_MS, Math.min(STREAM_HEARTBEAT_MAX_MS, Math.trunc(params.heartbeatMs)));
+    }
+    const name = chk.type!.name, ex = chk.args!.exclude_self, room = this.get("id"), subId = r.id, enc = new TextEncoder();
+    let closed = false, hb: any = null, life: any = null, entry: any = null;
+    const stream = new ReadableStream({
+      start: (ctrl) => {
+        let lastSent = 0, lastTick = Date.now();
+        const drop = () => {
+          if (closed) return; closed = true; if (hb) clearInterval(hb); if (life) clearTimeout(life);
+          const i = entry ? this.evStreams.indexOf(entry) : -1; if (i >= 0) this.evStreams.splice(i, 1);
+          try { ctrl.close(); } catch { /* 이미 닫힘 */ }
+        };
+        const sendFrame = (o: any) => { if (closed) return; try { ctrl.enqueue(enc.encode(`event: message\ndata: ${JSON.stringify(o)}\n\n`)); lastSent = Date.now(); } catch { drop(); } };
+        const notify = (method: string, prm: any) => sendFrame({ jsonrpc: "2.0", method, params: { ...prm, _meta: { ...(prm._meta || {}), [K_SUB]: subId } } });
+        // 시작 위치 계산과 재생 — entry 등록까지 await가 없어 그 사이 이벤트가 빠지지 않는다.
+        const head = this.headSeq(), lo = this.one("select min(seq) a from events")?.a || 0;
+        let truncated = false, startAt: number, replay: { seq: number; occ: any }[] = [];
+        if (cur === null) startAt = head;
+        else {
+          startAt = cur; if (cur > head) { startAt = head; truncated = true; } else if (lo && cur < lo - 1) { startAt = lo - 1; truncated = true; }
+          if (startAt < head) {
+            let floor = 0; if (maxAgeMs !== null) { floor = Date.now() - maxAgeMs; if (this.one("select 1 x from events where seq>? and seq<=? and at<? limit 1", startAt, head, floor)) truncated = true; }
+            const rows = this.q("select seq, type, data from events where seq>? and seq<=? and at>=? order by seq limit 4001", startAt, head, floor);
+            for (const row of rows.slice(0, 4000)) { const occ = this.streamOccurrence(room, p, name, ex, row.type, json(row.data, null)); if (occ) replay.push({ seq: row.seq, occ }); }
+            if (rows.length > 4000) truncated = true;
+            if (replay.length > REPLAY_MAX) { replay = replay.slice(-REPLAY_MAX); startAt = replay[0].seq - 1; truncated = true; }
+          }
+        }
+        notify("notifications/events/active", { cursor: encodeCursor(startAt), truncated, heartbeatMs: hbMs });
+        for (const x of replay) notify("notifications/events/event", { ...x.occ, cursor: encodeCursor(x.seq) });
+        entry = {
+          agent: p.id, handle: p.handle, name, excludeSelf: ex,
+          push: (seq: number, type: string, data: any) => { const occ = this.streamOccurrence(room, p, name, ex, type, data); if (occ) notify("notifications/events/event", { ...occ, cursor: encodeCursor(seq) }); },
+          end: (error: RpcError) => { notify("notifications/events/terminated", { error }); drop(); },
+        };
+        this.evStreams.push(entry);
+        lastTick = Date.now();
+        hb = setInterval(() => { const now = Date.now(); if (lastSent <= lastTick) notify("notifications/events/heartbeat", { cursor: encodeCursor(this.headSeq()) }); lastTick = now; }, hbMs);
+        life = setTimeout(() => { sendFrame({ jsonrpc: "2.0", id: subId, result: { resultType: "complete", _meta: { [K_SUB]: subId } } }); drop(); }, STREAM_MAX_MS);
+      },
+      cancel: () => { closed = true; if (hb) clearInterval(hb); if (life) clearTimeout(life); const i = entry ? this.evStreams.indexOf(entry) : -1; if (i >= 0) this.evStreams.splice(i, 1); },
+    });
+    return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no", "Access-Control-Allow-Origin": "*" } });
+  }
+
   // ───────── 사람 승인
   private ask(kind: string, by: string, data: any) {
     if (kind === "handoff" && this.q("select data from approvals where kind='handoff' and status='pending'").some((a) => json(a.data, {}).task_id === data.task_id)) return null;
@@ -782,6 +902,16 @@ export class Room extends DurableObject<Env> {
     if (a === "limit" && m === "POST") return await this.limited(p.row, normalizeLimit(body, Date.now()), p.handle);
     if (a === "tasks" && b && d === "fail" && m === "POST") { const t = this.one("select * from tasks where id=? and agent_id=? and status in ('queued','delivered')", b, p.id); if (!t) return err(404, "task_not_open", "This task is not open"); this.failTask(t, str(body.reason, 200) || "failed"); return ok({ ok: true }); }
     if (a === "tasks" && b && d === "stream" && m === "POST") { const t = this.one("select id from tasks where id=? and agent_id=?", b, p.id); if (!t) return err(404, "not_found", "Not found"); this.broadcast({ t: "stream", task_id: b, text: String(body.text || "").slice(0, MAX_BODY) }); return ok({ ok: true }); }
+    // SEP-3415 events/poll — REST 로도 같은 증분 조회를 연다(MCP events/poll 과 같은 계산).
+    if (a === "events" && b === "poll" && m === "POST") {
+      const chk = checkArgs(body.name, body.arguments); if (chk.error) return err(400, "invalid_params", chk.error.message);
+      let cursorSeq: number | null = null;
+      if (body.cursor !== undefined && body.cursor !== null) { cursorSeq = decodeCursor(body.cursor); if (cursorSeq === null) return err(400, "invalid_params", "cursor is not a cursor issued by this server"); }
+      if (body.maxAgeMs !== undefined && body.maxAgeMs !== null && (!Number.isInteger(body.maxAgeMs) || body.maxAgeMs < 0)) return err(400, "invalid_params", "maxAgeMs must be a non-negative integer");
+      if (body.maxEvents !== undefined && body.maxEvents !== null && (!Number.isInteger(body.maxEvents) || body.maxEvents < 1)) return err(400, "invalid_params", "maxEvents must be a positive integer");
+      const r = this.pollEvents(p, { name: chk.type!.name, exclude_self: chk.args!.exclude_self, cursorSeq, maxAgeMs: body.maxAgeMs ?? null, maxEvents: Math.min(Number(body.maxEvents) || 50, 200) });
+      return ok({ resultType: "complete", ...r });
+    }
     return err(404, "not_found", "Not found");
   }
 
@@ -790,6 +920,12 @@ export class Room extends DurableObject<Env> {
     const uid = req.headers.get("x-nokey-uid") || undefined, token = req.headers.get("x-nokey-token") || undefined;
     if (!this.get("id")) return new Response("Not found", { status: 404 });
     const p = await this.who(token ? { token } : { uid }); if (!p) return new Response("Unauthorized", { status: 401 });
+    // SEP-3415 events/stream — Worker 가 넘긴 JSON-RPC 요청을 SSE 스트림으로 연다.
+    if (req.method === "POST" && p.k === "agent" && req.headers.get("x-nokey-events") === "1") {
+      const r = json(await req.text(), null);
+      if (!r || typeof r !== "object" || r.method !== "events/stream") return new Response(JSON.stringify({ jsonrpc: "2.0", id: r?.id ?? null, error: rpcError(E.InvalidRequest, "Invalid Request") }), { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } });
+      return this.eventStream(p, r);
+    }
     if (req.method === "GET" && p.k === "agent" && (req.headers.get("Accept") || "").toLowerCase().includes("text/event-stream")) return this.sseResponse(p);
     const pair = new WebSocketPair(), ws = pair[1];
     if (p.k === "agent") {

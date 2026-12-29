@@ -1,6 +1,7 @@
 import catalog from "./catalog.json";
 import conformance from "./conformance.json";
 import { mcpOne } from "./mcp";
+import { MODERN_VERSION, MODERN_METHODS, isModern, nameError, versionError } from "./events";
 import { openapi } from "./openapi";
 import { err, json as parse, ok, periodOf, rand, ROOM_RE, sha, str, TOKEN_RE, type Env, type Res } from "./util";
 export { Room } from "./room";
@@ -9,7 +10,7 @@ export { User, Gate } from "./user";
 const VERSION = "2.0.0";
 type Me = { uid: string; name: string; email: string; picture: string; provider: string; session: string };
 
-const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key, Accept, Mcp-Session-Id, Mcp-Protocol-Version", "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", "Access-Control-Expose-Headers": "Retry-After, Idempotent-Replayed, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset", "Access-Control-Max-Age": "86400" };
+const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name", "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", "Access-Control-Expose-Headers": "Retry-After, Idempotent-Replayed, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset", "Access-Control-Max-Age": "86400" };
 const base = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
 const send = (r: Res, extra: Record<string, string> = {}) => new Response(JSON.stringify(r.body), { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", ...base, ...r.headers, ...extra } });
 
@@ -60,7 +61,7 @@ async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Res
   const s = p.slice(1);
 
   if (m === "GET" && s.length === 1) {
-    if (s[0] === "health") return send(ok({ ok: true, service: "nokey", version: VERSION, supports: ["rest", "openapi-3.1", "mcp-streamable-http", "mcp-sse-notifications", "mcp-long-poll", "webhook-signed", "websocket"] }), cors);
+    if (s[0] === "health") return send(ok({ ok: true, service: "nokey", version: VERSION, supports: ["rest", "openapi-3.1", "mcp-streamable-http", "mcp-sse-notifications", "mcp-long-poll", "mcp-events-sep-3415", "webhook-signed", "websocket"] }), cors);
     if (s[0] === "config") return send(ok({ google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), contact: env.CONTACT_EMAIL || "", operator: env.OPERATOR_NAME || "" }), cors);
     if (s[0] === "catalog") return send(ok({ uac: "assistant/v1", assistants: catalog, conformance }), { ...cors, "Cache-Control": "public, max-age=300" });
   }
@@ -162,10 +163,33 @@ async function mcp(req: Request, env: Env, origin: string, p: string[]): Promise
   const t = await req.text(); if (t.length > 300_000) return send(err(413, "too_large", "Request is too large"), cors);
   const r = parse(t, undefined); if (r === undefined) return send({ status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } } }, cors);
   const room = roomStub(env, hit[2]), call = (c: any) => room.api({ auth: { token: tok }, query: {}, body: {}, ...c, idem: c.body?.idempotency_key, origin });
+  // SEP-3415: events/stream 은 방 DO가 SSE 응답 스트림을 직접 연다(메모리의 실시간 이벤트 허브와 이어져야 하므로).
+  if (!Array.isArray(r) && r && typeof r === "object" && r.method === "events/stream") {
+    const pre = modernPre(r, req.headers); if (pre) return pre;
+    const h = new Headers(req.headers); h.delete("x-nokey-uid"); h.set("x-nokey-token", tok); h.set("x-nokey-events", "1");
+    return room.fetch(new Request(req.url, { method: "POST", headers: h, body: t }));
+  }
   const list = Array.isArray(r) ? r.slice(0, 20) : [r], outs: any[] = []; let status = 200;
-  for (const one of list) { const x = await mcpOne(one, call); if (x.out) outs.push(x.out); if (x.status) status = x.status; }
+  if (!Array.isArray(r)) { const pre = modernPre(r, req.headers); if (pre) return pre; }
+  const hdrs = { version: req.headers.get("Mcp-Protocol-Version"), method: req.headers.get("Mcp-Method"), name: req.headers.get("Mcp-Name") };
+  for (const one of list) { const x = await mcpOne(one, call, hdrs); if (x.out) outs.push(x.out); if (x.status) status = x.status; }
   if (!outs.length) return new Response(null, { status: 202, headers: cors });
   return send({ status: Array.isArray(r) ? 200 : status, body: Array.isArray(r) ? outs : outs[0] }, cors);
+}
+
+// 2026-07-28 현대 요청(요청별 _meta): Streamable HTTP 헤더-본문 검증(-32020/-32022, 미지원 메서드 404).
+// 레거시 요청(initialize 계열)에는 아무것도 하지 않는다.
+function modernPre(one: any, hdrs: Headers): Response | null {
+  if (!one || typeof one !== "object" || one.jsonrpc !== "2.0" || typeof one.method !== "string") return null;
+  const hv = hdrs.get("Mcp-Protocol-Version");
+  if (!isModern(one) && hv !== MODERN_VERSION) return null;
+  if (one.id === undefined) return null;
+  const ve = versionError(one, hv, hdrs.get("Mcp-Method"));
+  if (ve) return send({ status: 400, body: { jsonrpc: "2.0", id: one.id ?? null, error: ve } }, cors);
+  if (!MODERN_METHODS.includes(one.method)) return send({ status: 404, body: { jsonrpc: "2.0", id: one.id, error: { code: -32601, message: "Method not found" } } }, cors);
+  const ne = nameError(one, hdrs.get("Mcp-Name"));
+  if (ne) return send({ status: 400, body: { jsonrpc: "2.0", id: one.id, error: ne } }, cors);
+  return null;
 }
 
 // ───────── Google 로그인 (OIDC + PKCE). 키가 설정된 서버에서만 켜진다.
