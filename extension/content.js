@@ -89,6 +89,37 @@
     }
     return '';
   }
+  // A usage-limit notice is the page telling the reader the quota is spent. A normal reply that
+  // only talks about limits ("Return 429 too many requests and a Retry-After header.", "429 에러는…") is
+  // not one: the notice must be short, start as a notice to the reader, say only the retry/reset
+  // part after it, and carry no explanation or instruction wording. The server applies the same
+  // rule to /answer text (src/shared/uac.ts detectLimit).
+  const LIMIT_NOTICE_START = [
+    /^(?:(?:oops|sorry|whoops|error|warning|notice|alert)[\s,!.:-]*)?you(?:'ve| have|'re| are)?\s+(?:(?:now|just)\s+)?(?:reached|hit|exceeded|used up|run out of|ran out of|out of)\b/i,
+    /^(?:your|the)\s+(?:[\w-]+\s+){0,4}(?:limit|quota|allowance)\s+(?:has been\s+|will\s+|is\s+)?(?:reached|exceeded|hit|resets?|reset|is up|up|used up|exhausted|expired)\b/i,
+    /^(?:[\w-]+\s+){0,3}limit\s+(?:reached|exceeded|hit|resets?|will reset|is reached|is up)\b/i,
+    /^(?:[\w-]+\s+){0,3}quota\s+(?:exceeded|reached|exhausted|used up)\b/i,
+    /^too many requests\b/i,
+    /^insufficient[_\s]?quota\b/i,
+    /^rate\s?limit(?:ed| exceeded)\b/i,
+    /^(?:(?:죄송합니다|죄송하지만|안내|알림)[\s,.!:-]*)?(?:현재\s+)?(?:오늘의\s+|이번\s+(?:주|달|일)\s+|무료\s+)?(?:사용|메시지|요청|질문|크레딧)\s*한도(?:에|를|가|은|는)?\s*(?:도달|초과|소진|걸렸|모두|다\s*사용|다\s*썼)/,
+    /^(?:한도에\s*(?:도달|걸렸)|한도를?\s*(?:초과|모두\s*사용|다\s*사용|소진)|한도가\s*(?:초과|소진))/,
+    /^(?:오늘의\s+|무료\s+)?(?:메시지|질문|요청|크레딧)(?:를|을)?\s*(?:모두|다)\s*사용/,
+  ];
+  const LIMIT_NOTICE_NEXT_EN = /^(?:$|[\s]*[.!?,;:()—–·…-]|[\s]+(?:at|in|for|until|on|by|to|of|the|your|our|my|a|an|this|that|it|is|has|have|will|resets?|reset|please|try|wait|you|upgrade|again|after|and|or|now|free|today|tomorrow)\b)/i;
+  const LIMIT_NOTICE_NEXT_KO = /^(?:$|[\s]*[.!?,;:()—–·…-]|[\s]*(?:했|하|됐|되었|입니다|습니다|어요|예요|이에요|다시|기다|후|뒤|까지|초기화|잠시|내일|모레|오늘|사용|썼|초과|도달|소진|걸렸))/;
+  const LIMIT_NOTICE_PROSE = /\b(when|if|because|means|refers? to|for example|e\.g\.|such as|returns?|responds? with|header|status code|api|endpoint|example|explain)\b|(하면|한다면|할\s*때|했을\s*때|될\s*때|하는\s*때|경우|때문|이란|라는\s*뜻|예를\s*들면|반환|헤더|상태\s*코드|설명|예시|의미)/i;
+  function isLimitNotice(text) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t || t.length > 240) return false;
+    if (LIMIT_NOTICE_PROSE.test(t)) return false;
+    for (const re of LIMIT_NOTICE_START) {
+      const m = t.match(re); if (!m) continue;
+      const rest = t.slice(m[0].length);
+      if (LIMIT_NOTICE_NEXT_EN.test(rest) || LIMIT_NOTICE_NEXT_KO.test(rest)) return true;
+    }
+    return false;
+  }
 
   // Login-required signs: URL lands on a sign-in address, or the page (top text / open dialog)
   // shows a sign-in prompt while the composer is missing. Phrase-based and best-effort.
@@ -656,7 +687,7 @@
         for (const b of qsaSafe(s)) {
           if (!isVisible(b)) continue;
           const line = firstMatchLine(elText(b), st.bannerRe);
-          if (line) return done({ ok: false, limited: true, limitText: line, elapsedMs: Date.now() - st.t0 });
+          if (line) return done({ ok: false, limited: true, limitSource: 'banner', limitText: line, elapsedMs: Date.now() - st.t0 });
         }
       }
 
@@ -710,10 +741,14 @@
       if (text) {
         if (text !== st.lastText) { st.lastText = text; st.stableSince = Date.now(); }
         const stableFor = Date.now() - st.stableSince;
-        // short reply that matches a limit phrase -> usage limit (not an answer)
-        const shortLimit = text.length <= st.shortLimitMax ? firstMatchLine(text, st.limitRe) : '';
+        // A reply bubble counts as a usage limit only when the WHOLE reply is a limit notice
+        // (short, notice-shaped, no explanation wording) and matches a limit pattern. A normal
+        // answer that mentions limits or 429 stays an answer. A visible limit banner (a) is the
+        // explicit DOM signal and is always taken as a limit.
+        const replyFlat = text.replace(/\s+/g, ' ').trim();
+        const shortLimit = replyFlat.length <= st.shortLimitMax && isLimitNotice(replyFlat) && !!firstMatchLine(replyFlat, st.limitRe);
         if (!stopVisible && shortLimit && stableFor >= st.limitStableMs) {
-          return done({ ok: false, limited: true, limitText: shortLimit, elapsedMs: Date.now() - st.t0 });
+          return done({ ok: false, limited: true, limitSource: 'notice', limitText: replyFlat.slice(0, 240), elapsedMs: Date.now() - st.t0 });
         }
         if (!stopVisible && stableFor >= st.stabilizeMs) {
           return done({ ok: true, limited: false, text, sawStop: st.sawStop, submitMode: st.submitMode, elapsedMs: Date.now() - st.t0, healed: heal });

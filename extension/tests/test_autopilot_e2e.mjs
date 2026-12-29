@@ -146,8 +146,9 @@ function makeServer() {
       if (!/^(chrome|moz)-extension:\/\//.test(originHdr)) return json(403, { error: { code: 'bad_origin', message: 'Requests must come from this site' } });
       if (!hasCookie) return json(401, { error: { code: 'signed_out', message: 'Sign in' } });
       const text = String((body && body.text) || '');
-      S.answers.push({ taskId: tid, text, at: Date.now() });
-      if (/usage limit|한도/i.test(text)) { t.status = 'handed'; return json(200, { status: 'limited', tasks: [] }); }
+      const limitFlag = !!(body && body.limit === true);
+      S.answers.push({ taskId: tid, text, limit: limitFlag, at: Date.now() });
+      if (limitFlag) { t.status = 'handed'; return json(200, { status: 'limited', tasks: [] }); }
       t.status = 'done'; t.reply_id = 'm_reply_' + tid;
       return json(201, { message: { id: t.reply_id } });
     }
@@ -200,7 +201,7 @@ button{padding:8px 12px}
     var u = document.createElement('div'); u.setAttribute('data-role', 'user'); u.textContent = t; thread.appendChild(u);
     var stop = document.createElement('button'); stop.type = 'button'; stop.setAttribute('data-testid', 'stop-button'); stop.setAttribute('aria-label', 'Stop response'); stop.textContent = 'Stop'; bar.appendChild(stop);
     var full = log.limitMode ? "You've reached your usage limit. Try again in 2 hours."
-      : ('E2E-ANSWER-' + (log.done + 1) + ' :: ' + t.replace(/\\s+/g, ' ').slice(0, 50) + ' :: done');
+      : (log.replyText ? log.replyText : ('E2E-ANSWER-' + (log.done + 1) + ' :: ' + t.replace(/\\s+/g, ' ').slice(0, 50) + ' :: done'));
     setTimeout(function () { finish(full, stop); }, 250);
   }
   document.querySelector('[data-testid="send-button"]').addEventListener('click', submit);
@@ -317,7 +318,7 @@ if (ans1) {
   await sitePage.evaluate(() => window.__mockSet('limitMode', true));
   injectTask('t_e2e2', '@helper-one second question that hits the usage limit.');
   const ans2 = await waitFor(async () => { const s = await T(); return s.answers.find((a) => a.taskId === 't_e2e2'); }, 45000, 300);
-  check('E5: limit reply → the limit line is posted to /answer (server marks limited + hands off)', !!ans2 && /usage limit/i.test(ans2.text), ans2 ? ans2.text.slice(0, 100) : 'timeout');
+  check('E5: limit reply → the limit line is posted to /answer with limit:true (server marks limited + hands off)', !!ans2 && /usage limit/i.test(ans2.text) && ans2.limit === true, ans2 ? JSON.stringify({ limit: ans2.limit, text: ans2.text.slice(0, 80) }) : 'timeout');
   const st = await stored();
   const alerts = (st['nokey.state'] && st['nokey.state'].alerts) || [];
   const cd = st['autopilot.cooldown'] || {};
@@ -326,6 +327,22 @@ if (ans1) {
   await sitePage.evaluate(() => window.__mockSet('limitMode', false));
   await sendMsg({ type: 'CLEAR_COOLDOWN' });
   await sleep(300);
+}
+
+// ===========================================================================
+// Scenario 3b — PR-2: a short normal reply that mentions 429 / Retry-After stays an answer
+// ===========================================================================
+{
+  await sitePage.evaluate(() => window.__mockSet('replyText', 'Return 429 too many requests and a Retry-After header.'));
+  injectTask('t_e2e2b', '@helper-one answer about HTTP 429 and Retry-After.');
+  const ans3 = await waitFor(async () => { const s = await T(); return s.answers.find((a) => a.taskId === 't_e2e2b'); }, 45000, 300);
+  check('E10: short normal reply mentioning "429 too many requests" is posted as an ANSWER without the limit flag', !!ans3 && ans3.limit !== true && ans3.text === 'Return 429 too many requests and a Retry-After header.', ans3 ? JSON.stringify({ limit: ans3.limit, text: ans3.text.slice(0, 70) }) : 'timeout');
+  const s3 = await T();
+  check('E10: mock server task is done (not handed) after the explanation answer', !!ans3 && s3.tasks.find((t) => t.id === 't_e2e2b').status === 'done', ans3 && s3.tasks.find((t) => t.id === 't_e2e2b').status);
+  const st3 = await stored();
+  const cd3 = st3['autopilot.cooldown'] || {};
+  check('E10: no site cooldown recorded for the normal answer', !cd3['site:' + ADAPTER_ID], JSON.stringify(cd3['site:' + ADAPTER_ID] || null));
+  await sitePage.evaluate(() => window.__mockSet('replyText', ''));
 }
 
 // ===========================================================================

@@ -3,7 +3,7 @@
 // 한 객체는 요청을 한 줄로 처리하므로 예산·턴 검사와 저장 사이에 다른 요청이 끼어들 수 없다(await 없이 처리하는 구간).
 import { DurableObject } from "cloudflare:workers";
 import * as Y from "yjs";
-import { KINDS, MAX_BODY, RULES, cleanRefs, detectLimit, estimateTokens, normalizeLimit, parseReply, type Limit, type Transport } from "../shared/uac";
+import { KINDS, LIMIT_CONFIDENCE, MAX_BODY, RULES, cleanRefs, detectLimit, estimateTokens, normalizeLimit, parseReply, type Limit, type Transport } from "../shared/uac";
 import { applyOps, fromLegacy, fromMarkdown, insert, readBlocks, root, toMarkdown, type Block, type Op } from "../shared/blocks";
 import { HANDLE_RE, mentions, resolveMention, safeOutbound, safeUrl, toHandle } from "../shared/safe";
 import { b64, err, hmac, id, int, json, ok, rand, sha, str, type Env, type Res, type Row } from "./util";
@@ -263,7 +263,7 @@ export class Room extends DurableObject<Env> {
       const g = this.one("select * from agents where id=?", t.agent_id);
       if (d === "carry" && m === "GET") { if (!g) return err(404, "not_found", "Not found"); return ok({ prompt: this.prompt(g, t, true), wake: this.wakeText(g) }); }
       if (d === "carry" && m === "POST") { if (g?.via === "manual" && t.status === "queued") this.setTask(t.id, "delivered"); return ok({ task: this.taskPub(this.one("select * from tasks where id=?", t.id)!) }); }
-      if (d === "answer" && m === "POST") { if (!g) return err(404, "not_found", "Not found"); return this.answer(g, t, String(body.text || ""), p.handle); }
+      if (d === "answer" && m === "POST") { if (!g) return err(404, "not_found", "Not found"); return this.answer(g, t, String(body.text || ""), p.handle, body.limit === true); }
       if (d === "retry" && m === "POST") { if (!g) return err(404, "not_found", "Not found"); this.setTask(t.id, "queued"); this.dispatch(t.id); return ok({ task: this.taskPub(this.one("select * from tasks where id=?", t.id)!) }); }
       if (d === "cancel" && m === "POST") { this.setTask(t.id, "cancelled"); return ok({ task: this.taskPub(this.one("select * from tasks where id=?", t.id)!) }); }
       if (d === "handoff" && m === "POST") { const to = this.one("select * from agents where id=? and enabled=1", String(body.to || "")); if (!to) return err(404, "agent_not_found", "Pick an agent in this room"); const n = this.handoff(t, to, { by: p.handle }); return ok({ task: this.taskPub(n) }); }
@@ -488,7 +488,7 @@ export class Room extends DurableObject<Env> {
   private route(a: Row, t: Row, l: Limit): any {
     const next = this.nextFor(a, this.chain(t));
     if (!next) { this.setTask(t.id, "limited", { error: l.reason }); this.emit("notice", { reason: "no_backup", handle: a.handle, at: Date.now() }); return { task_id: t.id, to: null }; }
-    if (l.confidence < 0.7) { this.setTask(t.id, l.signal === "silence" ? "failed" : "limited", { error: l.reason }); this.ask("handoff", a.handle, { task_id: t.id, to: next.id, to_handle: next.handle, reason: l.reason, signal: l.signal }); return { task_id: t.id, to: next.handle, waiting: true }; }
+    if (l.confidence < LIMIT_CONFIDENCE) { this.setTask(t.id, l.signal === "silence" ? "failed" : "limited", { error: l.reason }); this.ask("handoff", a.handle, { task_id: t.id, to: next.id, to_handle: next.handle, reason: l.reason, signal: l.signal }); return { task_id: t.id, to: next.handle, waiting: true }; }
     this.handoff(t, next, { reason: l.reason, retry_at: l.retry_at, estimated: l.estimated });
     return { task_id: t.id, to: next.handle };
   }
@@ -521,9 +521,13 @@ export class Room extends DurableObject<Env> {
     const next = this.nextFor(a, this.chain(t)); this.setTask(t.id, "failed", { error: reason });
     if (next) this.ask("handoff", a.handle, { task_id: t.id, to: next.id, to_handle: next.handle, reason, signal: "silence" }); else this.emit("notice", { reason: "task_failed", handle: a.handle, at: Date.now() });
   }
-  private answer(a: Row, t: Row, text: string, by: string): Res {
+  private answer(a: Row, t: Row, text: string, by: string, limit = false): Res {
     if (!text.trim()) return err(400, "empty_body", "Paste the reply first");
-    const l = detectLimit(text, Date.now()); if (l) return this.limited(a, { ...l, confidence: Math.max(l.confidence, 0.8) }, by);
+    const l = detectLimit(text, Date.now());
+    // 화면의 한도 배너에서 읽은 글(limit)이나 안내문 모양의 글만 한도로 본다. 한도 낱말만 스친 답은
+    // 확신도가 LIMIT_CONFIDENCE 미만이라 한도로 올리지 않고 그대로 답으로 등록한다.
+    if (limit) return this.limited(a, l ? { ...l, confidence: 1 } : normalizeLimit({ signal: "text", reason: text.slice(0, 200), confidence: 1 }, Date.now()), by);
+    if (l && l.confidence >= LIMIT_CONFIDENCE) return this.limited(a, l, by);
     const r = parseReply(text);
     return this.post({ k: "agent", id: a.id, handle: a.handle, name: a.name, role: "agent", row: a }, { ...r, task_id: t.id, carried_by: by });
   }
@@ -630,7 +634,7 @@ export class Room extends DurableObject<Env> {
     if (a === "room" && m === "GET") return ok({ ...this.context(p.row), recent: this.transcript(int(c.query.limit, 1, 100, 40), MAX_BODY), ledger: this.q("select id,claim,source,note,status from ledger order by updated desc limit 200") });
     if (a === "messages" && m === "POST") {
       const l = body.kind === undefined || body.kind === "message" ? detectLimit(String(body.body || ""), Date.now()) : null;
-      if (l && l.confidence >= 0.8) return this.limited(p.row, l, p.handle);
+      if (l && l.confidence >= LIMIT_CONFIDENCE) return this.limited(p.row, l, p.handle);
       return this.post(p, { ...body, idem: c.idem || body.idempotency_key });
     }
     if (a === "docs" && b && m === "GET") { const x = this.one("select * from docs where id=? and archived=0", b); return x ? ok(this.docBody(x)) : err(404, "doc_not_found", "No such document in this room"); }
@@ -725,7 +729,7 @@ export class Room extends DurableObject<Env> {
     if (status >= 200 && status < 300) {
       end("done"); const j = json(text, null), said = typeof j === "string" ? j : j && typeof j === "object" ? String(j.body ?? j.text ?? j.reply ?? "") : text;
       if (!said.trim()) return this.setTask(t.id, "delivered", { due: Date.now() + 10 * 6e4 });
-      const l = detectLimit(said, Date.now()); if (l) { this.limited(a, l, "webhook"); return; }
+      const l = detectLimit(said, Date.now()); if (l && l.confidence >= LIMIT_CONFIDENCE) { this.limited(a, l, "webhook"); return; }
       const r = j?.kind && KINDS.includes(j.kind) ? { kind: j.kind, body: said.slice(0, MAX_BODY), refs: j.refs } : parseReply(said);
       const res = this.post({ k: "agent", id: a.id, handle: a.handle, name: a.name, role: "agent", row: a }, { ...r, task_id: t.id, idem: "wh:" + o.id });
       if (res.status >= 400) this.setTask(t.id, "blocked", { error: res.body.error.code }); return;

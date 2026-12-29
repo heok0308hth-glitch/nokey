@@ -77,13 +77,63 @@ export function parseRetry(text: string, now: number): number | null {
   return null;
 }
 
+// 이 값 이상이면 자동 인계, 미만이면 사람에게 승인을 묻는다(route()). 답 안에 한도 낱말만 스친 글은 그보다 낮다.
+export const LIMIT_CONFIDENCE = 0.7;
+
+// 한도 안내문은 읽는 사람에게 한도를 알리는 문장으로 시작하고, 그 뒤에는 재시도·초기화 안내만 이어진다.
+// 설명·인용·지시문("Return 429 too many requests…", "The message limit reached path triggers…")은 여기 걸리지 않는다.
+const LIMIT_NOTICE_START: RegExp[] = [
+  /^(?:(?:oops|sorry|whoops|error|warning|notice|alert)[\s,!.:-]*)?you(?:'ve| have|'re| are)?\s+(?:(?:now|just)\s+)?(?:reached|hit|exceeded|used up|run out of|ran out of|out of)\b/i,
+  /^(?:your|the)\s+(?:[\w-]+\s+){0,4}(?:limit|quota|allowance)\s+(?:has been\s+|will\s+|is\s+)?(?:reached|exceeded|hit|resets?|reset|is up|up|used up|exhausted|expired)\b/i,
+  /^(?:[\w-]+\s+){0,3}limit\s+(?:reached|exceeded|hit|resets?|will reset|is reached|is up)\b/i,
+  /^(?:[\w-]+\s+){0,3}quota\s+(?:exceeded|reached|exhausted|used up)\b/i,
+  /^too many requests\b/i,
+  /^insufficient[_\s]?quota\b/i,
+  /^rate\s?limit(?:ed| exceeded)\b/i,
+  /^(?:(?:죄송합니다|죄송하지만|안내|알림)[\s,.!:-]*)?(?:현재\s+)?(?:오늘의\s+|이번\s+(?:주|달|일)\s+|무료\s+)?(?:사용|메시지|요청|질문|크레딧)\s*한도(?:에|를|가|은|는)?\s*(?:도달|초과|소진|걸렸|모두|다\s*사용|다\s*썼)/,
+  /^(?:한도에\s*(?:도달|걸렸)|한도를?\s*(?:초과|모두\s*사용|다\s*사용|소진)|한도가\s*(?:초과|소진))/,
+  /^(?:오늘의\s+|무료\s+)?(?:메시지|질문|요청|크레딧)(?:를|을)?\s*(?:모두|다)\s*사용/,
+];
+const LIMIT_NOTICE_NEXT_EN = /^(?:$|[\s]*[.!?,;:()—–·…-]|[\s]+(?:at|in|for|until|on|by|to|of|the|your|our|my|a|an|this|that|it|is|has|have|will|resets?|reset|please|try|wait|you|upgrade|again|after|and|or|now|free|today|tomorrow)\b)/i;
+const LIMIT_NOTICE_NEXT_KO = /^(?:$|[\s]*[.!?,;:()—–·…-]|[\s]*(?:했|하|됐|되었|입니다|습니다|어요|예요|이에요|다시|기다|후|뒤|까지|초기화|잠시|내일|모레|오늘|사용|썼|초과|도달|소진|걸렸))/;
+// 한도를 설명하거나 가르치는 말이 있으면 안내문이 아니라 한도를 다룬 답이다.
+const LIMIT_NOTICE_PROSE = /\b(when|if|because|means|refers? to|for example|e\.g\.|such as|returns?|responds? with|header|status code|api|endpoint|example|explain)\b|(하면|한다면|할\s*때|했을\s*때|될\s*때|하는\s*때|경우|때문|이란|라는\s*뜻|예를\s*들면|반환|헤더|상태\s*코드|설명|예시|의미)/i;
+
+function noticeShaped(t: string): boolean {
+  if (t.length > 240 || LIMIT_NOTICE_PROSE.test(t)) return false;
+  for (const re of LIMIT_NOTICE_START) {
+    const m = t.match(re); if (!m) continue;
+    const rest = t.slice(m[0].length);
+    if (LIMIT_NOTICE_NEXT_EN.test(rest) || LIMIT_NOTICE_NEXT_KO.test(rest)) return true;
+  }
+  return false;
+}
+
+// 문구가 아니라 구조로 한도임을 말하는 글: JSON 에러 봉투(429·rate_limit·quota·RESOURCE_EXHAUSTED) 또는 "429 …"로 시작하는 HTTP 오류 줄.
+function explicitLimit(t: string): boolean {
+  if (t.length <= 600 && /^\{[\s\S]*\}$/.test(t)) {
+    try {
+      const j: any = JSON.parse(t), e = j && j.error && typeof j.error === "object" ? j.error : j;
+      const code = String(e?.code ?? e?.status ?? e?.type ?? j?.status ?? j?.type ?? "");
+      if (/429|rate.?limit|quota|resource_exhausted|too_many_requests|usage.?limit/i.test(code)) return true;
+    } catch { /* JSON이 아니면 아래 HTTP 줄로 본다 */ }
+  }
+  if (t.length > 240 || !LIMIT_TEXT.some((r) => r.test(t)) || LIMIT_NOTICE_PROSE.test(t)) return false;
+  return /^(?:(?:http\/[\d.]+\s+)?429\b|(?:error|http|status)\s*[:#(\[]*\s*(?:429|too many requests)\b|too many requests\b)/i.test(t);
+}
+
 // 답 대신 돌아온 한도 안내를 가려낸다. 긴 글 속에서 한도를 설명하는 문장은 한도 신호가 아니다.
+// 확신도: 안내문·에러 구조는 LIMIT_CONFIDENCE 이상(자동 인계), 낱말만 스친 글은 0.4(한도가 아니라 답으로 다룬다).
 export function detectLimit(text: string, now: number): Limit | null {
   const t = String(text || "").trim();
-  if (!t || t.length > 600 || !LIMIT_TEXT.some((r) => r.test(t))) return null;
+  if (!t || t.length > 600) return null;
+  const explicit = explicitLimit(t);
+  if (!explicit && !LIMIT_TEXT.some((r) => r.test(t))) return null;
   const retry = parseRetry(t, now);
-  const short = t.length <= 240;
-  return { signal: "text", reason: t.slice(0, 200), retry_at: retry ?? now + 36e5, estimated: retry === null, confidence: short && retry !== null ? 0.95 : short ? 0.8 : 0.55 };
+  const base = { signal: "text" as Signal, reason: t.slice(0, 200), retry_at: retry ?? now + 36e5, estimated: retry === null };
+  const notice = noticeShaped(t);
+  if (!explicit && !notice) return { ...base, confidence: 0.4 };
+  return { ...base, confidence: retry !== null ? 0.95 : explicit ? 0.9 : 0.85 };
 }
 
 export function normalizeLimit(v: any, now: number): Limit {

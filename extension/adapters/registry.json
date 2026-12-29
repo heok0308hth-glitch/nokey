@@ -51,7 +51,7 @@
     "stabilizeMs": 2500,
     "timeoutMs": 180000,
     "pollMs": 280,
-    "shortLimitMaxChars": 600,
+    "shortLimitMaxChars": 240,
     "limitStableMs": 600,
     "limitPatterns": [
       "usage limit",

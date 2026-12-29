@@ -533,11 +533,13 @@ async function handleJobResult(res, chosen, room, entry, t1) {
       state.phase = 'WAITING'; state.detail = '답 등록이 거절되었습니다 (' + (cls.code || ans.status) + ')';
     }
   } else if (res && res.limited) {
-    // The page showed a usage limit instead of an answer. Send that line to /answer so the
-    // NOKEY server itself marks the assistant limited and hands the task to the next AI.
+    // The page showed a usage limit instead of an answer (a visible limit banner, or a reply bubble
+    // that is nothing but a limit notice). Send that line to /answer with limit:true so the NOKEY
+    // server marks the assistant limited and hands the task to the next AI. A normal reply that
+    // merely mentions limits is not res.limited and goes through the answer branch above.
     const limitText = String(res.limitText || 'usage limit').slice(0, 500);
     let ans;
-    try { ans = await api('POST', `/rooms/${room.id}/tasks/${item.taskId}/answer`, { text: limitText }, 30000); }
+    try { ans = await api('POST', `/rooms/${room.id}/tasks/${item.taskId}/answer`, { text: limitText, limit: true }, 30000); }
     catch (e) { ans = { ok: false, status: 0, data: { error: { code: 'network', message: String((e && e.message) || e) } }, headers: null }; }
     const until = Core.computeUntil(limitText, t1);
     cooldown = AP.cleanCooldowns(cooldown, t1);

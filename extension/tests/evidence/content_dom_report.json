@@ -1,9 +1,9 @@
 {
-  "when": "2026-12-29T09:29:56.681Z",
+  "when": "2026-12-29T09:51:24.005Z",
   "adapterId": "claude",
   "summary": {
-    "total": 20,
-    "passed": 20,
+    "total": 26,
+    "passed": 26,
     "failed": 0
   },
   "results": [
@@ -30,7 +30,12 @@
     {
       "name": "D2: usage-limit reply text -> limited (not an answer)",
       "pass": true,
-      "detail": "{\"ok\":false,\"limited\":true,\"limitText\":\"You've reached your usage limit. Try again in 2 hours.\",\"elapsedMs\":928}"
+      "detail": "{\"ok\":false,\"limited\":true,\"limitSource\":\"notice\",\"limitText\":\"You've reached your usage limit. Try again in 2 hours.\",\"elapsedMs\":927}"
+    },
+    {
+      "name": "D2: a reply-bubble notice is marked limitSource=notice",
+      "pass": true,
+      "detail": "notice"
     },
     {
       "name": "D2: tab received the prompt once",
@@ -40,7 +45,12 @@
     {
       "name": "D3: visible limit banner -> limited",
       "pass": true,
-      "detail": "{\"ok\":false,\"limited\":true,\"limitText\":\"You've reached your usage limit. Try again in 3 hours.\",\"elapsedMs\":122}"
+      "detail": "{\"ok\":false,\"limited\":true,\"limitSource\":\"banner\",\"limitText\":\"You've reached your usage limit. Try again in 3 hours.\",\"elapsedMs\":122}"
+    },
+    {
+      "name": "D3: a visible limit banner is the explicit DOM signal (limitSource=banner)",
+      "pass": true,
+      "detail": "banner"
     },
     {
       "name": "D3: banner path adds no assistant message",
@@ -50,7 +60,7 @@
     {
       "name": "D4: login page (no composer + sign-in text/url) -> login_required",
       "pass": true,
-      "detail": "{\"ok\":false,\"error\":\"login_required\",\"loginText\":\"/login\",\"loginMatch\":\"url\",\"elapsedMs\":2104}"
+      "detail": "{\"ok\":false,\"error\":\"login_required\",\"loginText\":\"/login\",\"loginMatch\":\"url\",\"elapsedMs\":2103}"
     },
     {
       "name": "D5: blank page -> composer_not_found",
@@ -65,7 +75,7 @@
     {
       "name": "D6: in-flight job stops with error=cancelled quickly (<3s)",
       "pass": true,
-      "detail": "cancelled after 42ms"
+      "detail": "cancelled after 33ms"
     },
     {
       "name": "D7: broken adapter selectors -> generic fallback still answers",
@@ -106,6 +116,26 @@
       "name": "D9: composer stayed empty on resume_unavailable",
       "pass": true,
       "detail": "\"\""
+    },
+    {
+      "name": "D10: English 429 instruction reply (51 chars) -> normal answer (ok:true, not limited)",
+      "pass": true,
+      "detail": "{\"ok\":true,\"limited\":false,\"text\":\"Return 429 too many requests and a Retry-After header.\",\"sawStop\":true,\"submitMode\":\"button\",\"elapsedMs\":1279,\"healed\":{\"composer\":\"adapter\",\"send\":\"adapter\",\"assist"
+    },
+    {
+      "name": "D11: Korean 429/limit explanation reply (<=240 chars) -> normal answer (ok:true, not limited)",
+      "pass": true,
+      "detail": "{\"ok\":true,\"limited\":false,\"text\":\"429 에러는 서버가 요청을 너무 많이 받았을 때 돌려주는 응답입니다. 한도에 도달하면 Retry-After 헤더를 함께 보냅니다.\",\"sawStop\":true,\"submitMode\":\"button\",\"elapsedMs\":1280,\"healed\":{\"composer\":\"adapter\",\"send"
+    },
+    {
+      "name": "D12: 276-char reply mentioning rate limit (241-600 band) -> normal answer (ok:true, not limited)",
+      "pass": true,
+      "detail": "{\"ok\":true,\"limited\":false,\"text\":\"The API returns 429 when the rate limit reached. The API returns 429 when the rate limit reached. The API returns 429 when the rate limit reached. The API returns 42"
+    },
+    {
+      "name": "D13: standalone notice reply (no retry phrase pattern \"try again in\") -> limited/notice",
+      "pass": true,
+      "detail": "{\"ok\":false,\"limited\":true,\"limitSource\":\"notice\",\"limitText\":\"Your limit resets at 5 PM.\",\"elapsedMs\":928}"
     }
   ]
 }

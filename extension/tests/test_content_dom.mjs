@@ -71,8 +71,9 @@ button{padding:8px 12px}
   var qs = new URLSearchParams(location.search), mode = qs.get('mode') || 'normal';
   var thread = document.getElementById('thread'), input = document.querySelector('.ProseMirror'), sendBtn = document.querySelector('[data-testid="send-button"]');
   var bar = document.querySelector('.bar');
-  var log = window.__mock = { mode: mode, submits: [], done: 0, last: '' };
+  var log = window.__mock = { mode: mode, submits: [], done: 0, last: '', replyText: '' };
   window.__mockGet = function () { return { submits: log.submits.slice(), done: log.done, last: log.last }; };
+  window.__mockSet = function (k, v) { log[k] = v; };
   function txt() { return String(input.innerText || input.textContent || '').trim(); }
   function finish(full, stop) {
     var a = document.createElement('div'); a.setAttribute('data-testid', 'assistant-message'); thread.appendChild(a);
@@ -89,8 +90,8 @@ button{padding:8px 12px}
     var u = document.createElement('div'); u.setAttribute('data-role', 'user'); u.textContent = t; thread.appendChild(u);
     if (mode === 'banner') { var b = document.createElement('div'); b.setAttribute('role', 'alert'); b.textContent = "You've reached your usage limit. Try again in 3 hours."; document.getElementById('banner').appendChild(b); return; }
     var stop = document.createElement('button'); stop.type = 'button'; stop.setAttribute('data-testid', 'stop-button'); stop.setAttribute('aria-label', 'Stop response'); stop.textContent = 'Stop'; bar.appendChild(stop);
-    var full = mode === 'limit' ? "You've reached your usage limit. Try again in 2 hours."
-      : ('DOM-ANSWER-' + (log.done + 1) + ' :: ' + t.replace(/\\\\s+/g, ' ').slice(0, 60) + ' :: done');
+    var full = log.replyText ? log.replyText : (mode === 'limit' ? "You've reached your usage limit. Try again in 2 hours."
+      : ('DOM-ANSWER-' + (log.done + 1) + ' :: ' + t.replace(/\\\\s+/g, ' ').slice(0, 60) + ' :: done'));
     setTimeout(function () { finish(full, stop); }, 250);
   }
   sendBtn.addEventListener('click', submit);
@@ -187,6 +188,7 @@ function makeJob(id, prompt, cfg) { return { jobId: id, adapterId, adapter: cfg 
   const res = await runJob(page, makeJob('d2', 'Second prompt that hits a limit.'));
   const mock = await page.evaluate(() => window.__mockGet());
   check('D2: usage-limit reply text -> limited (not an answer)', res && res.limited === true && res.ok !== true && /usage limit/i.test(res.limitText || ''), res && JSON.stringify(res).slice(0, 180));
+  check('D2: a reply-bubble notice is marked limitSource=notice', res && res.limitSource === 'notice', res && res.limitSource);
   check('D2: tab received the prompt once', mock.submits.length === 1 && mock.submits[0].includes('Second prompt'), mock.submits.length);
   await page.close();
 }
@@ -196,6 +198,7 @@ function makeJob(id, prompt, cfg) { return { jobId: id, adapterId, adapter: cfg 
   const page = await loadPage(base + '/chat?mode=banner');
   const res = await runJob(page, makeJob('d3', 'Third prompt on a limit banner page.'));
   check('D3: visible limit banner -> limited', res && res.limited === true && /usage limit/i.test(res.limitText || ''), res && JSON.stringify(res).slice(0, 180));
+  check('D3: a visible limit banner is the explicit DOM signal (limitSource=banner)', res && res.limitSource === 'banner', res && res.limitSource);
   check('D3: banner path adds no assistant message', (await page.evaluate(() => document.querySelectorAll('[data-testid="assistant-message"]').length)) === 1);
   await page.close();
 }
@@ -272,6 +275,27 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
   const typed = await page.evaluate(() => (document.querySelector('.ProseMirror').innerText || '').trim());
   check('D9: resume with no saved page state -> resume_unavailable (no send)', res && res.error === 'resume_unavailable' && res.ok !== true && mock.submits.length === 0, res && JSON.stringify(res));
   check('D9: composer stayed empty on resume_unavailable', typed === '', JSON.stringify(typed.slice(0, 40)));
+  await page.close();
+}
+
+// ---- D10-D13 PR-2: a short normal reply that mentions limits / 429 is an ANSWER, not a limit ----
+for (const t of [
+  { id: 'd10', text: 'Return 429 too many requests and a Retry-After header.', name: 'D10: English 429 instruction reply (51 chars)' },
+  { id: 'd11', text: '429 에러는 서버가 요청을 너무 많이 받았을 때 돌려주는 응답입니다. 한도에 도달하면 Retry-After 헤더를 함께 보냅니다.', name: 'D11: Korean 429/limit explanation reply (<=240 chars)' },
+  { id: 'd12', text: 'The API returns 429 when the rate limit reached. '.repeat(6).trim(), name: 'D12: 276-char reply mentioning rate limit (241-600 band)' },
+]) {
+  const page = await loadPage(base + '/chat');
+  await page.evaluate((txt) => window.__mockSet('replyText', txt), t.text);
+  const res = await runJob(page, makeJob(t.id, 'Explain what happened.'));
+  check(t.name + ' -> normal answer (ok:true, not limited)', res && res.ok === true && res.limited !== true && String(res.text || '').includes(t.text.slice(0, 30)), res && JSON.stringify(res).slice(0, 200));
+  await page.close();
+}
+// ---- D13: a short standalone notice in the reply bubble (no banner) is still a limit ----
+{
+  const page = await loadPage(base + '/chat');
+  await page.evaluate(() => window.__mockSet('replyText', 'Your limit resets at 5 PM.'));
+  const res = await runJob(page, makeJob('d13', 'Fourth prompt on a limited account.'));
+  check('D13: standalone notice reply (no retry phrase pattern "try again in") -> limited/notice', res && res.limited === true && res.limitSource === 'notice' && /limit resets/i.test(res.limitText || ''), res && JSON.stringify(res).slice(0, 200));
   await page.close();
 }
 

@@ -7,7 +7,7 @@
     "dev": "node build.mjs --dev && wrangler dev --var DEV_LOCAL:1",
     "deploy": "node build.mjs && wrangler deploy",
     "check": "tsc -p . && tsc -p tsconfig.web.json",
-    "test": "npm run check && node build.mjs && node tests/server.mjs && node tests/ctk.mjs && node tests/ui.mjs && node tests/load.mjs"
+    "test": "npm run check && node build.mjs && node tests/limit.mjs && node tests/server.mjs && node tests/ctk.mjs && node tests/ui.mjs && node tests/load.mjs"
   },
   "license": "UNLICENSED",
   "devDependencies": {

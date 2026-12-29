@@ -9,8 +9,13 @@ Two modes in one extension:
    room with your normal NOKEY browser session, picks **queued tasks of manual assistants** that are bound
    to a site adapter, drives the signed-in AI tab (inject → send → wait for the stream → extract only the new
    reply), and posts it back with `POST /v1/rooms/:id/tasks/:tid/answer`. If the page shows a usage
-   limit, that line is posted to `/answer` so the NOKEY server itself marks the assistant limited and
-   hands the task to the next AI. A big red **■ 즉시 중지 / Emergency stop** button turns Auto-Pilot off,
+   limit, that line is posted to `/answer` with `limit:true` so the NOKEY server itself marks the assistant
+   limited and hands the task to the next AI. A usage limit is taken only from (a) a visible limit banner
+   (`selectors.limitBanner`, the explicit DOM signal, `limitSource: 'banner'`) or (b) a reply bubble whose
+   whole text is a short standalone limit notice (≤240 chars, starts as a notice to the reader, no
+   explanation wording; `limitSource: 'notice'`). A normal reply that merely mentions limits or 429
+   ("Return 429 too many requests and a Retry-After header.", "한도에 도달하면 …") stays an answer. A big red
+   **■ 즉시 중지 / Emergency stop** button turns Auto-Pilot off,
    clears the schedule and cancels the in-flight tab job.
 
 No API keys. No vendor names in `background.js`, `content.js`, `popup.js`, `popup.html`, `lib/` —
@@ -42,7 +47,7 @@ every site-specific selector, limit regex and login regex lives in `adapters/reg
 | --- | --- | --- |
 | background → content | `{ source: 'nokey-assist', type: 'RUN_JOB', job }` | `{ jobId, adapterId, adapter, prompt }` — or `{ jobId, adapterId, adapter, resume: true }` to only READ the reply of an already-submitted job (no typing, no send) |
 | content → background | `JOB_SUBMITTED` | `{ taskId, at, submitMode }` — sent right after the prompt is submitted; the worker persists the submit lock (`entry.submitted`) |
-| content → background (response) | `{ ok, text }` or `{ ok:false, limited:true, limitText }` or `{ ok:false, error }` | `error ∈ composer_not_found / login_required / timeout / cancelled / resume_unavailable / script_error` |
+| content → background (response) | `{ ok, text }` or `{ ok:false, limited:true, limitSource:'banner'\|'notice', limitText }` or `{ ok:false, error }` | `error ∈ composer_not_found / login_required / timeout / cancelled / resume_unavailable / script_error` |
 | background → content | `{ source: 'nokey-assist', type: 'CANCEL_JOB' }` | Emergency stop cancels the in-flight job |
 | content → background | `SELF_HEAL`, `PICK_RESULT`, `PING`, `START_PICK`, `CANCEL_PICK`, `GET_PICK_STATE` | self-heal cache + optional element picker |
 | popup → background | `GET_STATE`, `POLL_NOW`, `STOP`, `CLEAR_ALERTS`, `CLEAR_COOLDOWN`, `RETRY_FAILED` | returns `{ ok, state }` |
@@ -81,8 +86,8 @@ for the popup). Logs are redacted: token-shaped strings (`nka_…`, `nki_…`, `
 ```bash
 node --check background.js content.js popup.js lib/core.js lib/autopilot.js
 node tests/test_units.mjs             # 99 checks: registry, estimator, adapter match, queue state machine + submit lock, HTTP, static safety
-node tests/test_content_dom.mjs       # 20 checks: content.js in headless Chromium mock pages (send→stream→extract, limit, login, cancel, self-heal, timeout→resume)
-node tests/test_autopilot_e2e.mjs     # 36 checks: real unpacked MV3 extension + mock NOKEY v2 server + mock AI tab (incl. timeout duplicate-send regression)
+node tests/test_content_dom.mjs       # 26 checks: content.js in headless Chromium mock pages (send→stream→extract, limit, login, cancel, self-heal, timeout→resume, 429-mention answers are not limits)
+node tests/test_autopilot_e2e.mjs     # 39 checks: real unpacked MV3 extension + mock NOKEY v2 server + mock AI tab (incl. timeout duplicate-send regression, limit:true flag)
 ```
 
 Evidence JSON and popup screenshots are written to `tests/evidence/`.
@@ -93,7 +98,9 @@ Evidence JSON and popup screenshots are written to `tests/evidence/`.
   were exercised only against mock pages with the same structure and against a mock NOKEY v2 server. A real
   site redesign may still need the self-heal fallback, the element picker, or an updated `registry.json`.
 - **Login-required / usage-limit detection is phrase-based** (`loginUrlPatterns`, `loginTextPatterns`,
-  `limitPatterns`, `bannerPatterns` in `registry.json`). New wording needs a registry update.
+  `limitPatterns`, `bannerPatterns` in `registry.json`). New wording needs a registry update. A reply bubble
+  is only treated as a limit when its whole text is a short standalone notice (the server applies the same
+  rule in `src/shared/uac.ts`); a normal answer that mentions limits or 429 is posted as an answer.
 - **Granting site access is a user click** in Chrome's own permission bubble; the extension can only request
   it and read the result.
 - **Driving a site through its UI may conflict with that service's terms of use.** Use your own accounts.

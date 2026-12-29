@@ -83,6 +83,35 @@ try {
   const late = await agent(x1.token, "POST", "/messages", { body: "늦었지만 3장입니다", reply_to: ask.id }); check("넘긴 뒤 늦게 온 답은 표시만 하고 중복 처리하지 않는다", late.status === 201 && late.body.message.meta?.late === true);
   const long = "The API returns 429 when the rate limit reached. ".repeat(20); check("한도를 설명하는 긴 글은 답으로 받는다", (await agent(x3.token, "POST", "/messages", { body: long })).status === 201);
 
+  section("한도 오판 방지 (PR-2)");
+  const K = new User("Kang"); await K.room("한도 판정", { lang: "ko" });
+  const km = await K.agent("Manual", { via: "manual", provider: "pm" }), kb = await K.agent("Backup", { via: "manual", provider: "pb" });
+  const askM = async (txt) => { const q = await K.say(`@manual ${txt}`); return (await K.state()).tasks.find((x) => x.message_id === q.id); };
+  const ansM = (tid, text, extra = {}) => K.post(K.R(`/tasks/${tid}/answer`), { text, ...extra });
+  const readyM = () => K.post(K.R(`/agents/${km.id}/ready`), {});
+  const handoffs = async () => (await K.state()).messages.filter((m) => m.kind === "handoff").length;
+  const agentState = async (id) => (await K.state()).agents.find((a) => a.id === id).status;
+  const ka1 = await askM("HTTP 429 설명"); const kr1 = await ansM(ka1.id, "Return 429 too many requests and a Retry-After header.");
+  check("240자 이하 '429 too many requests' 답 → 한도가 아니라 답으로 등록(201·done·ready)", kr1.status === 201 && kr1.body.message?.body === "Return 429 too many requests and a Retry-After header." && (await K.state()).tasks.find((t) => t.id === ka1.id).status === "done" && (await agentState(km.id)) === "ready", { s: kr1.status, st: await agentState(km.id) });
+  const ka2 = await askM("한국어 429 설명"); const kr2 = await ansM(ka2.id, "429 에러는 서버가 요청을 너무 많이 받았을 때 돌려주는 응답입니다. 한도에 도달하면 Retry-After 헤더를 함께 보냅니다.");
+  check("240자 이하 한국어 '한도에 도달하면…' 설명 답 → 답으로 등록, 한도 처리 0건", kr2.status === 201 && (await K.state()).tasks.find((t) => t.id === ka2.id).status === "done" && (await agentState(km.id)) === "ready" && (await handoffs()) === 0, { s: kr2.status, h: await handoffs() });
+  const ka3 = await askM("긴 429 설명"); const kr3 = await ansM(ka3.id, "The API returns 429 when the rate limit reached. ".repeat(6).trim());
+  check("241~600자 언급 답(하한 0.8 제거 대상) → 답으로 등록, 한도 처리 0건", kr3.status === 201 && (await K.state()).tasks.find((t) => t.id === ka3.id).status === "done" && (await agentState(km.id)) === "ready" && (await handoffs()) === 0, { s: kr3.status });
+  const ka4 = await askM("실제 한도 안내문"); const kr4 = await ansM(ka4.id, "You've reached your usage limit. Try again in 2 hours.");
+  check("단독 한도 안내문 → limited 200, Backup 자동 인계, 다시 가능 시각 +2시간", kr4.status === 200 && kr4.body.status === "limited" && kr4.body.tasks?.[0]?.to === "backup" && Math.abs(kr4.body.retry_at - Date.now() - 72e5) < 5000 && (await handoffs()) === 1, kr4.body);
+  await readyM(); const h0 = await handoffs();
+  const ka5 = await askM("배너 조각"); const kr5 = await ansM(ka5.id, "Try again in 2 hours", { limit: true });
+  check("배너 DOM 신호(limit:true)의 조각 문구 → limited 200 인계·+2시간", kr5.status === 200 && kr5.body.status === "limited" && kr5.body.tasks?.[0]?.to === "backup" && Math.abs(kr5.body.retry_at - Date.now() - 72e5) < 5000 && (await handoffs()) === h0 + 1, kr5.body);
+  await readyM();
+  const api1 = await K.agent("Api", { provider: "p1" }), api2 = await K.agent("ApiBackup", { provider: "p2" });
+  await agent(api1.token, "GET", "/inbox"); await agent(api2.token, "GET", "/inbox");
+  const kq1 = await K.say("@api 429 설명"); const kt1 = (await agent(api1.token, "GET", "/inbox")).body.tasks.find((x) => x.message_id === kq1.id);
+  const km1 = await agent(api1.token, "POST", "/messages", { body: "Return 429 too many requests and a Retry-After header.", task_id: kt1.task_id });
+  check("에이전트 답(/v1/agent/messages)의 429 설명 → 한도가 아니라 메시지(201), 상태 ready", km1.status === 201 && (await agentState(api1.id)) === "ready" && (await K.state()).messages.some((m) => m.body === "Return 429 too many requests and a Retry-After header."), { s: km1.status, st: await agentState(api1.id) });
+  const kq2 = await K.say("@api 한도 안내"); const kt2 = (await agent(api1.token, "GET", "/inbox")).body.tasks.find((x) => x.message_id === kq2.id);
+  const km2 = await agent(api1.token, "POST", "/messages", { body: "You've reached your usage limit. Try again in 2 hours.", task_id: kt2.task_id });
+  check("에이전트 답의 단독 한도 안내문 → limited 후 ApiBackup으로 인계", km2.status === 200 && km2.body.tasks?.[0]?.to === "apibackup" && (await agentState(api1.id)) === "limited", km2.body);
+
   section("웹훅 (C-05)");
   const W = new User("Will"); await W.room(); let got = [], mode = "ok"; const hk = await hook((q, r, b) => { got.push({ h: q.headers, b }); if (mode === "ok") r.end(JSON.stringify({ kind: "evidence", text: "42 people", refs: ["https://example.com/a", "javascript:alert(1)"] })); else if (mode === "429") { r.writeHead(429, { "Retry-After": "7200" }); r.end(); } else if (mode === "500") { r.writeHead(500); r.end(); } else if (mode === "redir") { r.writeHead(302, { Location: "http://169.254.169.254/" }); r.end(); } });
   const wb = await W.agent("Bot", { via: "webhook", webhook_url: hk.url }); const bk = await W.agent("Backup", { provider: "z" }); await agent(bk.token, "GET", "/inbox"); const wq = await W.say("@bot how many?");

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 
-export const PORT = Number(process.env.PORT || 8790), BASE = `http://localhost:${PORT}`;
+export const PORT = Number(process.env.PORT || 8790), BASE = `http://127.0.0.1:${PORT}`;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pass = 0, fail = 0; const failed = [];
 export function check(name, cond, info = "") { if (cond) { pass++; if (process.env.V) console.log("  ok  " + name); } else { fail++; failed.push(name); console.log("  FAIL " + name, info === "" ? "" : typeof info === "string" ? info : JSON.stringify(info).slice(0, 400)); } }

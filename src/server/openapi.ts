@@ -46,7 +46,7 @@ export function openapi(origin: string, scope: "agent" | "all") {
     [room + "/agents/{agent}/limit"]: { post: op("markLimited", "Mark an assistant as out of quota and hand over its tasks", { ...R("agent"), requestBody: body(o({ reason: S, retry_after: { type: "number" } }), false) }) },
     [room + "/agents/{agent}/ready"]: { post: op("markReady", "Clear a limit or error", R("agent")) },
     [room + "/tasks/{task}/carry"]: { get: op("carryTask", "The text to give an assistant by hand", R("task")), post: op("markCarried", "Record that you passed the task on", R("task")) },
-    [room + "/tasks/{task}/answer"]: { post: op("answerTask", "Bring back a reply you copied from an assistant", { ...R("task"), requestBody: body(o({ text: S }, ["text"])) }, { "201": "Posted", "200": "It was a limit notice; the task was handed over" }) },
+    [room + "/tasks/{task}/answer"]: { post: op("answerTask", "Bring back a reply you copied from an assistant, or a usage-limit banner text (limit: true)", { ...R("task"), requestBody: body(o({ text: S, limit: { type: "boolean", description: "true when text was read from a visible usage-limit banner, not an assistant reply" } }, ["text"])) }, { "201": "Posted", "200": "It was a limit notice; the task was handed over" }) },
     [room + "/tasks/{task}/retry"]: { post: op("retryTask", "Send the task again", R("task")) },
     [room + "/tasks/{task}/cancel"]: { post: op("cancelTask", "Withdraw the task", R("task")) },
     [room + "/tasks/{task}/handoff"]: { post: op("handoffTask", "Move the task to another assistant", { ...R("task"), requestBody: body(o({ to: S }, ["to"])) }) },
