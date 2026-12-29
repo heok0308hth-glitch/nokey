@@ -28,6 +28,8 @@
   let jobChain = Promise.resolve();
   let picker = null;
   let cancelFlag = false; // set by CANCEL_JOB (Auto-Pilot Emergency Stop)
+  // jobId → in-page job state kept after a timeout, so a retry only RE-READS the reply (never re-submits)
+  const pendingJobs = new Map();
 
   function notifyBackground(payload) {
     try {
@@ -502,6 +504,7 @@
   // ------------------------------------------------------------------ main job
   async function runJob(job) {
     cancelFlag = false;
+    if (job && job.resume) return await resumeJob(job);
     const t0 = Date.now();
     const adapter = (job && job.adapter) || {};
     const sel = adapter.selectors || {};
@@ -601,95 +604,149 @@
     const ctx = { sel, adapter, healedSel, fallbackSel, heal, healSel };
     let submitMode = await submitComposer(composer, ctx, false);
     dbg({ event: 'submitted', submitMode, baselineCount, probe: { ...heal } });
-    let sentAt = Date.now();
+    const submittedAt = Date.now();
 
-    // 6) wait for the new answer to finish
-    let lastText = '';
-    let stableSince = 0;
-    let sawStop = false;
-    let triedFallback = false;
-    let triedReselect = false;
+    // The prompt is now on the site. The background worker gets JOB_SUBMITTED right away and persists
+    // the submit lock (entry.submitted): from here a timeout only RE-READS the reply on this page
+    // (resume) — this job never inserts or submits the prompt a second time.
     const normPrompt = prompt.replace(/\s+/g, ' ').trim();
+    const st = {
+      jobId: String((job && job.jobId) || ''), prompt, normPrompt,
+      adapter, adapterKey: adapter.healKey || adapter.adapterId || '', adapterId: adapter.adapterId || '',
+      sel, healedSel, fallbackSel, heal, healSel, hadHealed, composer, chosen, msgSel, baselineCount, baselineTexts,
+      stabilizeMs, timeoutMs, pollMs, shortLimitMax, limitStableMs, limitRe, bannerRe, stopSels, limitBannerSels,
+      submitMode, sentAt: submittedAt, lastText: '', stableSince: 0, sawStop: false, triedFallback: false, triedReselect: false,
+      submittedAt, t0,
+    };
+    pendingJobs.set(st.jobId, st);
+    notifyBackground({ type: 'JOB_SUBMITTED', taskId: st.jobId, at: submittedAt, submitMode });
+    return await waitForReply(st, deadline);
+  }
+
+  // Wait for the answer to a prompt that is ALREADY on the page. Used by the first run and by a
+  // read-only resume after a timeout. This function never inserts text and never submits.
+  async function waitForReply(st, deadline) {
+    const { adapter, sel, healedSel, fallbackSel, heal, healSel, composer, stopSels, limitBannerSels } = st;
+    function done(res) {
+      const anyNon = ['composer', 'send', 'assistantMessage'].some((k) => heal[k] && heal[k] !== 'adapter');
+      if (anyNon || st.hadHealed) {
+        notifyBackground({
+          type: 'SELF_HEAL', ok: !!(res && res.ok),
+          adapterKey: st.adapterKey, adapterId: st.adapterId,
+          origin: location.origin, href: location.href, probe: { ...heal }, selectors: { ...healSel },
+        });
+      }
+      return res;
+    }
+    const ctx = { sel, adapter, healedSel, fallbackSel, heal, healSel };
+    const chooseAnyMessage = () => {
+      let r = chooseMessageSelector(sel.assistantMessage, composer);
+      if (r.sel) return { ...r, kind: 'adapter' };
+      r = chooseMessageSelector(healedSel.assistantMessage, composer);
+      if (r.sel) return { ...r, kind: 'healed' };
+      r = chooseMessageSelector(fallbackSel.assistantMessage, composer);
+      if (r.sel) return { ...r, kind: 'fallback' };
+      return { sel: null, nodes: [], kind: null };
+    };
 
     while (Date.now() < deadline) {
-      if (cancelFlag) return done({ ok: false, error: 'cancelled', partialText: lastText.slice(0, 400), elapsedMs: Date.now() - t0 });
+      if (cancelFlag) return done({ ok: false, error: 'cancelled', partialText: st.lastText.slice(0, 400), elapsedMs: Date.now() - st.t0 });
       // a) visible limit banner
       for (const s of limitBannerSels) {
         for (const b of qsaSafe(s)) {
           if (!isVisible(b)) continue;
-          const line = firstMatchLine(elText(b), bannerRe);
-          if (line) return done({ ok: false, limited: true, limitText: line, elapsedMs: Date.now() - t0 });
+          const line = firstMatchLine(elText(b), st.bannerRe);
+          if (line) return done({ ok: false, limited: true, limitText: line, elapsedMs: Date.now() - st.t0 });
         }
       }
 
       // b) new assistant messages since baseline
-      if (!msgSel) {
+      if (!st.msgSel) {
         const c = chooseAnyMessage();
         if (c.sel) {
-          msgSel = c.sel; baselineCount = 0;
-          if (chosen.kind === null) { heal.assistantMessage = c.kind; if (c.kind !== 'adapter') healSel.assistantMessage = c.sel; }
-          chosen = c;
+          st.msgSel = c.sel; st.baselineCount = 0;
+          if (st.chosen.kind === null) { heal.assistantMessage = c.kind; if (c.kind !== 'adapter') healSel.assistantMessage = c.sel; }
+          st.chosen = c;
         }
       }
-      let nodes = messageNodesFor(msgSel, composer);
+      let nodes = messageNodesFor(st.msgSel, composer);
       // site re-rendered mid-stream: the chosen selector now matches nothing -> try the fallback chain
-      if (msgSel && nodes.length === 0 && baselineCount > 0 && !triedReselect) {
-        triedReselect = true;
+      if (st.msgSel && nodes.length === 0 && st.baselineCount > 0 && !st.triedReselect) {
+        st.triedReselect = true;
         const alt = chooseAnyMessage();
-        if (alt.sel && alt.sel !== msgSel) {
-          const before = alt.nodes.filter((n) => baselineTexts.has(elText(n).replace(/\s+/g, ' ').trim().slice(0, 160))).length;
-          msgSel = alt.sel;
-          baselineCount = Math.min(before, alt.nodes.length);
+        if (alt.sel && alt.sel !== st.msgSel) {
+          const before = alt.nodes.filter((n) => st.baselineTexts.has(elText(n).replace(/\s+/g, ' ').trim().slice(0, 160))).length;
+          st.msgSel = alt.sel;
+          st.baselineCount = Math.min(before, alt.nodes.length);
           heal.assistantMessage = alt.kind;
           if (alt.kind !== 'adapter') healSel.assistantMessage = alt.sel;
           nodes = alt.nodes;
-          dbg({ event: 'reselect', kind: alt.kind, baselineCount });
+          dbg({ event: 'reselect', kind: alt.kind, baselineCount: st.baselineCount });
         }
       }
-      let newNodes = nodes.slice(baselineCount);
+      let newNodes = nodes.slice(st.baselineCount);
       // heuristic sites often echo the prompt in its own bubble — drop that echo
       newNodes = newNodes.filter((n) => {
         const t = elText(n).replace(/\s+/g, ' ').trim();
         if (!t) return false;
-        if (normPrompt && (t === normPrompt || (t.length >= 20 && normPrompt.startsWith(t) && t.length > normPrompt.length * 0.5))) return false;
+        if (st.normPrompt && (t === st.normPrompt || (t.length >= 20 && st.normPrompt.startsWith(t) && t.length > st.normPrompt.length * 0.5))) return false;
         return true;
       });
       const text = newNodes.map(elText).filter(Boolean).join('\n\n').trim();
       const stopVisible = !!pickFirst(stopSels, { visibleOnly: true });
-      if (stopVisible) sawStop = true;
+      if (stopVisible) st.sawStop = true;
 
-      // c) if nothing started and the composer still holds the text, try a fallback submit
-      if (!text && !triedFallback && Date.now() - sentAt > 2500) {
-        triedFallback = true;
-        if (composerHasText(composer) || !stopVisible) {
-          submitMode = await submitComposer(composer, ctx, true);
-          dbg({ event: 'submit_fallback', submitMode });
-          sentAt = Date.now();
+      // c) nothing started AND the composer still holds the text -> only then press Enter again.
+      //    An emptied composer means the site accepted the send; pressing Enter again could send twice.
+      if (!text && !st.triedFallback && Date.now() - st.sentAt > 2500) {
+        st.triedFallback = true;
+        if (composerHasText(composer)) {
+          st.submitMode = await submitComposer(composer, ctx, true);
+          dbg({ event: 'submit_fallback', submitMode: st.submitMode });
+          st.sentAt = Date.now();
         }
       }
 
       if (text) {
-        if (text !== lastText) { lastText = text; stableSince = Date.now(); }
-        const stableFor = Date.now() - stableSince;
+        if (text !== st.lastText) { st.lastText = text; st.stableSince = Date.now(); }
+        const stableFor = Date.now() - st.stableSince;
         // short reply that matches a limit phrase -> usage limit (not an answer)
-        const shortLimit = text.length <= shortLimitMax ? firstMatchLine(text, limitRe) : '';
-        if (!stopVisible && shortLimit && stableFor >= limitStableMs) {
-          return done({ ok: false, limited: true, limitText: shortLimit, elapsedMs: Date.now() - t0 });
+        const shortLimit = text.length <= st.shortLimitMax ? firstMatchLine(text, st.limitRe) : '';
+        if (!stopVisible && shortLimit && stableFor >= st.limitStableMs) {
+          return done({ ok: false, limited: true, limitText: shortLimit, elapsedMs: Date.now() - st.t0 });
         }
-        if (!stopVisible && stableFor >= stabilizeMs) {
-          return done({ ok: true, limited: false, text, sawStop, submitMode, elapsedMs: Date.now() - t0, healed: heal });
+        if (!stopVisible && stableFor >= st.stabilizeMs) {
+          return done({ ok: true, limited: false, text, sawStop: st.sawStop, submitMode: st.submitMode, elapsedMs: Date.now() - st.t0, healed: heal });
         }
       } else {
-        lastText = '';
-        stableSince = 0;
+        st.lastText = '';
+        st.stableSince = 0;
       }
-      await sleep(pollMs);
+      await sleep(st.pollMs);
     }
-    if (!sawStop && !lastText) {
+    if (!st.sawStop && !st.lastText) {
       const loginHit = detectLogin(adapter);
-      if (loginHit) return done({ ok: false, error: 'login_required', loginText: loginHit.line || '', loginMatch: loginHit.kind, elapsedMs: Date.now() - t0 });
+      if (loginHit) return done({ ok: false, error: 'login_required', loginText: loginHit.line || '', loginMatch: loginHit.kind, elapsedMs: Date.now() - st.t0 });
     }
-    return done({ ok: false, error: 'timeout', partialText: lastText.slice(0, 400), sawStop, elapsedMs: Date.now() - t0 });
+    return done({ ok: false, error: 'timeout', submitted: true, partialText: st.lastText.slice(0, 400), sawStop: st.sawStop, elapsedMs: Date.now() - st.t0 });
+  }
+
+  // Read-only resume after a timeout: keep waiting for the reply to the prompt submitted in the
+  // earlier run. Never inserts or submits anything. If this page no longer has the job state
+  // (tab reloaded, navigated, …) it answers resume_unavailable and the worker hands it to a person.
+  async function resumeJob(job) {
+    cancelFlag = false;
+    const id = String((job && job.jobId) || '');
+    const t0 = Date.now();
+    const st = pendingJobs.get(id);
+    if (!st) return { ok: false, error: 'resume_unavailable', resume: true, jobId: id, elapsedMs: 0 };
+    const comp = (job && job.adapter && job.adapter.completion) || {};
+    const timeoutMs = Number(comp.timeoutMs) > 0 ? Number(comp.timeoutMs) : (Number(st.timeoutMs) > 0 ? st.timeoutMs : 180000);
+    st.t0 = t0;
+    dbg({ event: 'resume', jobId: id });
+    const res = await waitForReply(st, t0 + timeoutMs);
+    if (res && (res.ok || res.limited)) pendingJobs.delete(id);
+    return { ...res, resume: true };
   }
 
   // ------------------------------------------------------------------ messaging

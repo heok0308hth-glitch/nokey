@@ -40,8 +40,9 @@ every site-specific selector, limit regex and login regex lives in `adapters/reg
 
 | Direction | Message | Payload |
 | --- | --- | --- |
-| background → content | `{ source: 'nokey-assist', type: 'RUN_JOB', job }` | `{ jobId, adapterId, adapter, prompt }` |
-| content → background (response) | `{ ok, text }` or `{ ok:false, limited:true, limitText }` or `{ ok:false, error }` | `error ∈ composer_not_found / login_required / timeout / cancelled / script_error` |
+| background → content | `{ source: 'nokey-assist', type: 'RUN_JOB', job }` | `{ jobId, adapterId, adapter, prompt }` — or `{ jobId, adapterId, adapter, resume: true }` to only READ the reply of an already-submitted job (no typing, no send) |
+| content → background | `JOB_SUBMITTED` | `{ taskId, at, submitMode }` — sent right after the prompt is submitted; the worker persists the submit lock (`entry.submitted`) |
+| content → background (response) | `{ ok, text }` or `{ ok:false, limited:true, limitText }` or `{ ok:false, error }` | `error ∈ composer_not_found / login_required / timeout / cancelled / resume_unavailable / script_error` |
 | background → content | `{ source: 'nokey-assist', type: 'CANCEL_JOB' }` | Emergency stop cancels the in-flight job |
 | content → background | `SELF_HEAL`, `PICK_RESULT`, `PING`, `START_PICK`, `CANCEL_PICK`, `GET_PICK_STATE` | self-heal cache + optional element picker |
 | popup → background | `GET_STATE`, `POLL_NOW`, `STOP`, `CLEAR_ALERTS`, `CLEAR_COOLDOWN`, `RETRY_FAILED` | returns `{ ok, state }` |
@@ -59,7 +60,7 @@ content.js               ported from work/duet-bridge-mv3/content.js: insert →
                          self-heal fallback chain; element picker; CANCEL_JOB
 lib/core.js              registry schema validation + usage-limit retry estimator
 lib/autopilot.js         pure Auto-Pilot logic: adapter matching, adapterConfigFor, planQueue state machine
-                         (claim/dispatched/failed/backoff/cooldown/cancelled/done), HTTP classifier, alerts/logs
+                         (claimed/dispatched/submitted/failed/backoff/resume/cooldown/cancelled/done), HTTP classifier, alerts/logs
 adapters/registry.json   declarative site adapters (3 built-in sites + generic fallback) with selectors,
                          completion rules, limit patterns, login URL/text patterns
 popup.html/.css/.js      bilingual (ko/en) popup: manual helper + Auto-Pilot card, queue, alerts, bindings,
@@ -79,9 +80,9 @@ for the popup). Logs are redacted: token-shaped strings (`nka_…`, `nki_…`, `
 
 ```bash
 node --check background.js content.js popup.js lib/core.js lib/autopilot.js
-node tests/test_units.mjs             # 86 checks: registry, estimator, adapter match, queue state machine, HTTP, static safety
-node tests/test_content_dom.mjs       # 14 checks: content.js in headless Chromium mock pages (send→stream→extract, limit, login, cancel, self-heal)
-node tests/test_autopilot_e2e.mjs     # 25 checks: real unpacked MV3 extension + mock NOKEY v2 server + mock AI tab
+node tests/test_units.mjs             # 99 checks: registry, estimator, adapter match, queue state machine + submit lock, HTTP, static safety
+node tests/test_content_dom.mjs       # 20 checks: content.js in headless Chromium mock pages (send→stream→extract, limit, login, cancel, self-heal, timeout→resume)
+node tests/test_autopilot_e2e.mjs     # 36 checks: real unpacked MV3 extension + mock NOKEY v2 server + mock AI tab (incl. timeout duplicate-send regression)
 ```
 
 Evidence JSON and popup screenshots are written to `tests/evidence/`.
@@ -96,9 +97,14 @@ Evidence JSON and popup screenshots are written to `tests/evidence/`.
 - **Granting site access is a user click** in Chrome's own permission bubble; the extension can only request
   it and read the result.
 - **Driving a site through its UI may conflict with that service's terms of use.** Use your own accounts.
-- **Idempotency is per task id.** A task Auto-Pilot already carried (entry `done`/`cancelled`) is never
-  auto-sent again; failed tasks retry with backoff (30 s → 2 min → 10 min → 30 min, max 4 attempts) and can
-  be re-armed with **Retry failed**. A crash mid-job is retried after 6 minutes.
+- **Idempotency is per task id, with a submit lock.** Every task is claimed in `autopilot.carried` before
+the tab is touched. As soon as the prompt is actually submitted, the content script sends `JOB_SUBMITTED`
+and the worker stores `entry.submitted` — after that the prompt is **never typed or sent again**. A wait
+timeout (or a worker crash) only re-READS the reply on the same page (`resume_ready` / `resume_wait`, up to
+3 read-only resumes), and if the page state is gone the task becomes `needs_human` (the popup tells you to
+copy the answer with **선택한 글을 답으로**). Only failures *before* submission (composer missing, carry
+error, …) retry with backoff (30 s → 2 min → 10 min → 30 min, max 4 attempts). **Retry failed** on a
+submitted entry re-arms read-only resumes, never a resend.
 - **Only manual assistants** (`via: "manual"`) are driven; tasks of MCP/REST/runner/webhook assistants are
   left for their own connections. Auto-Pilot also never touches tasks that were delivered by hand.
 - A site tab must be open (and the site accessible) for the bound adapter; otherwise the queue shows

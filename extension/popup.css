@@ -30,7 +30,8 @@ label.field{display:block}
 .q{display:flex;justify-content:space-between;gap:8px;font-size:13px;border-top:1px solid #eef2f7;padding:4px 0}
 .q .who{font-weight:600}
 .q .st{color:#53647d;white-space:nowrap}
-.q[data-state=failed_max] .st,.q[data-state=unbound] .st,.q[data-state=need_permission] .st{color:#9d1c1c}
+.q[data-state=failed_max] .st,.q[data-state=unbound] .st,.q[data-state=need_permission] .st,.q[data-state=needs_human] .st{color:#9d1c1c}
+.q[data-state=resume_ready] .st{color:#1f5f9e}
 .q[data-state=ready] .st{color:#14612b}
 details{margin-top:10px;border-top:1px solid #eef2f7;padding-top:8px}
 summary{cursor:pointer;font-weight:600;font-size:13px;color:#2b3e5c}

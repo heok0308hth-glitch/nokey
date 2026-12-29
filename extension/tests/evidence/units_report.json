@@ -1,8 +1,8 @@
 {
-  "when": "2026-12-29T07:06:23.799Z",
+  "when": "2026-12-29T09:29:38.612Z",
   "summary": {
-    "total": 86,
-    "passed": 86,
+    "total": 99,
+    "passed": 99,
     "failed": 0
   },
   "results": [
@@ -232,9 +232,9 @@
       "detail": ""
     },
     {
-      "name": "Q7: stale dispatched entry → retry_ready (crash recovery)",
+      "name": "Q7: stale dispatched entry → resume_ready (read only, never retry_ready)",
       "pass": true,
-      "detail": ""
+      "detail": "{\"state\":\"resume_ready\",\"resume\":true,\"attempts\":1}"
     },
     {
       "name": "Q8: site cooldown blocks ready task",
@@ -270,6 +270,61 @@
       "name": "Q11: pruneCarried drops done entries older than 7 days",
       "pass": true,
       "detail": "fresh"
+    },
+    {
+      "name": "SL1: markSubmitted locks the entry (state=submitted, submitted=true, attempts=1)",
+      "pass": true,
+      "detail": "{\"roomId\":\"room_test\",\"handle\":\"claude\",\"agentId\":\"ag1\",\"at\":20000000,\"lastAt\":20000500,\"state\":\"submitted\",\"attempts\":1,\"nextAt\":0,\"lastError\":\"\",\"submitted\":true,\"submittedAt\":20000500}"
+    },
+    {
+      "name": "SL1: while waiting for the reply → in_flight (not runnable)",
+      "pass": true,
+      "detail": "in_flight"
+    },
+    {
+      "name": "SL2: timeout after submit → resume_wait (NOT retry_ready)",
+      "pass": true,
+      "detail": "{\"state\":\"resume_wait\",\"nextAt\":195000}"
+    },
+    {
+      "name": "SL2: after RESUME_DELAY_MS → resume_ready with resume=true, attempts still 1",
+      "pass": true,
+      "detail": "{\"state\":\"resume_ready\",\"resume\":true,\"attempts\":1}"
+    },
+    {
+      "name": "SL3: 4 timeouts (1 submit + 3 resumes) → retry_ready never appeared, attempts stayed 1",
+      "pass": true,
+      "detail": "{\"attempts\":1,\"resumes\":3}"
+    },
+    {
+      "name": "SL3: after MAX_RESUMES → needs_human (not runnable, waits for the person)",
+      "pass": true,
+      "detail": "needs_human"
+    },
+    {
+      "name": "SL4: resetFailed on a submitted entry → resume_ready (resume=true), never retry_ready",
+      "pass": true,
+      "detail": "{\"state\":\"resume_ready\",\"resume\":true,\"resumes\":0}"
+    },
+    {
+      "name": "SL5: resume_unavailable (noRetry) → needs_human, submitted lock stays",
+      "pass": true,
+      "detail": "{\"state\":\"needs_human\",\"giveUp\":true}"
+    },
+    {
+      "name": "SL6: markSubmitted after done keeps state=done and records submitted",
+      "pass": true,
+      "detail": "{\"state\":\"done\",\"attempts\":1,\"lastAt\":20000010,\"submitted\":true,\"nextAt\":0,\"lastError\":\"\",\"submittedAt\":20000010}"
+    },
+    {
+      "name": "SL7: pre-submit failure (composer_not_found) still → retry_ready (no lock was set)",
+      "pass": true,
+      "detail": "retry_ready"
+    },
+    {
+      "name": "SL8: stale submitted entry → resume_ready (resume=true), never a resend",
+      "pass": true,
+      "detail": "resume_ready"
     },
     {
       "name": "H1: 200 -> ok",
@@ -433,6 +488,16 @@
     },
     {
       "name": "M8: kill switch cancels in-flight tab job and turns Auto-Pilot off",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M9: submit lock wired — content sends JOB_SUBMITTED, background persists it and resumes read-only",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "M10: popup el() sets data-* through setAttribute (not Object.assign)",
       "pass": true,
       "detail": ""
     }

@@ -1,9 +1,9 @@
 {
-  "when": "2026-12-29T07:15:27.046Z",
+  "when": "2026-12-29T09:30:53.103Z",
   "adapterId": "claude",
   "summary": {
-    "total": 27,
-    "passed": 27,
+    "total": 36,
+    "passed": 36,
     "failed": 0
   },
   "results": [
@@ -60,12 +60,12 @@
     {
       "name": "E3: idempotency entry persisted in chrome.storage.local (state=done)",
       "pass": true,
-      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798528503438,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798528506952,\"lastError\":\"\",\"nextAt\":0,\"roomId\":\"room_e2e\",\"state\":\"done\"}"
+      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798536605721,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798536609236,\"lastError\":\"\",\"nextAt\":0,\"roomId\":\"room_e2e\",\"state\":\"done\",\"submitted\":true,\"submittedAt\":1798536605870}"
     },
     {
       "name": "E3: live state shows last answer result",
       "pass": true,
-      "detail": "{\"at\":1798528506952,\"code\":\"answered\",\"handle\":\"helper-one\",\"ok\":true,\"taskId\":\"t_e2e1\",\"text\":\"답을 방에 등록했습니다.\"}"
+      "detail": "{\"at\":1798536609236,\"code\":\"answered\",\"handle\":\"helper-one\",\"ok\":true,\"taskId\":\"t_e2e1\",\"text\":\"답을 방에 등록했습니다.\"}"
     },
     {
       "name": "E4: re-queued carried task → 0 extra carries, 0 extra answers, 0 extra tab submits",
@@ -80,7 +80,7 @@
     {
       "name": "E5: limit alert recorded",
       "pass": true,
-      "detail": "[{\"at\":1798528518789,\"code\":\"usage_limit\",\"handle\":\"helper-one\",\"kind\":\"limit\",\"site\":\"claude\",\"text\":\"@helper-one 사용 한도 감지 — 서버가 다음 AI로 인계를 시도합니다. 약 2시간 후 이 사이트를 다시 씁니다.\",\"until\":1798535723786}]"
+      "detail": "[{\"at\":1798536621074,\"code\":\"usage_limit\",\"handle\":\"helper-one\",\"kind\":\"limit\",\"site\":\"claude\",\"text\":\"@helper-one 사용 한도 감지 — 서버가 다음 AI로 인계를 시도합니다. 약 2시간 후 이 사이트를 다시 씁니다.\",\"until\":1798543826070}]"
     },
     {
       "name": "E5: site cooldown set (~2h from \"Try again in 2 hours\")",
@@ -98,6 +98,11 @@
       "detail": ""
     },
     {
+      "name": "E6: popup queue row carries real data-state/data-task attributes while running (el() fix)",
+      "pass": true,
+      "detail": "{\"task\":\"t_e2e3\",\"state\":\"running\",\"stColor\":\"rgb(83, 100, 125)\"}"
+    },
+    {
       "name": "E6: STOP returns state.phase=STOPPED and turns autopilot.enabled false",
       "pass": true,
       "detail": "STOPPED"
@@ -105,7 +110,7 @@
     {
       "name": "E6: in-flight tab job cancelled → carried entry state=cancelled",
       "pass": true,
-      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798528523797,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798528524205,\"lastError\":\"cancelled\",\"nextAt\":0,\"roomId\":\"room_e2e\",\"state\":\"cancelled\"}"
+      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798536626083,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798536626492,\"lastError\":\"cancelled\",\"nextAt\":0,\"roomId\":\"room_e2e\",\"state\":\"cancelled\",\"submitted\":true,\"submittedAt\":1798536626212}"
     },
     {
       "name": "E6: cancelled task never reached /answer",
@@ -115,7 +120,7 @@
     {
       "name": "E6: stop alert recorded + schedule cleared",
       "pass": true,
-      "detail": "[{\"at\":1798528523947,\"code\":\"kill_switch\",\"kind\":\"stopped\",\"text\":\"즉시 중지됨 — 예약된 확인과 재시도가 모두 멈췄습니다.\"}]"
+      "detail": "[{\"at\":1798536626234,\"code\":\"kill_switch\",\"kind\":\"stopped\",\"text\":\"즉시 중지됨 — 예약된 확인과 재시도가 모두 멈췄습니다.\"}]"
     },
     {
       "name": "E6: STOP clears residual queue/active (no leftover Running state)",
@@ -126,6 +131,11 @@
       "name": "E6: popup after STOP shows Stopped badge and no Running row",
       "pass": true,
       "detail": "{\"rows\":0,\"running\":0,\"badge\":\"STOPPED\"}"
+    },
+    {
+      "name": "E6: popup el() sets data-kind as a real attribute so .alert[data-kind=stopped] CSS matches",
+      "pass": true,
+      "detail": "{\"stoppedKind\":\"stopped\",\"alertKinds\":[\"limit\",\"info\",\"stopped\"],\"bg\":\"rgb(253, 236, 236)\"}"
     },
     {
       "name": "E7: signed-out session → phase SIGNED_OUT + login alert",
@@ -141,6 +151,41 @@
       "name": "E8: popup renders the manual helper section (original flow kept)",
       "pass": true,
       "detail": "Manual helper"
+    },
+    {
+      "name": "E9: JOB_SUBMITTED persisted the submit lock (entry.submitted=true) right after the prompt was sent",
+      "pass": true,
+      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798536633104,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798536633261,\"lastError\":\"\",\"nextAt\":0,\"roomId\":\"room_e2e\",\"state\":\"submitted\",\"submitted\":true,\"submittedAt\":1798536633261}"
+    },
+    {
+      "name": "E9: wait timeout after submit → failed/timeout with submitted=true, attempts=1, resumes=0 (no re-arm for send)",
+      "pass": true,
+      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798536633104,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798536637175,\"lastError\":\"timeout\",\"nextAt\":1798536652175,\"roomId\":\"room_e2e\",\"state\":\"failed\",\"submitted\":true,\"submittedAt\":1798536633261}"
+    },
+    {
+      "name": "E9: at the timeout the site had received the prompt ONLY ONCE",
+      "pass": true,
+      "detail": "submits=1 task=delivered"
+    },
+    {
+      "name": "E9: after the timeout the answer was read by read-only resume and posted once",
+      "pass": true,
+      "detail": "E2E-ANSWER-1 :: You are @helper-one in a shared room. Room: E2E Ro :: done"
+    },
+    {
+      "name": "E9: total prompt submits to the site = 1 across the timeout (old code sent up to 4)",
+      "pass": true,
+      "detail": "submits=1"
+    },
+    {
+      "name": "E9: carry GET/POST each called once (resume does not re-carry)",
+      "pass": true,
+      "detail": "{\"g\":1,\"p\":1}"
+    },
+    {
+      "name": "E9: carried entry ended done with resumes≥1, submitted=true, attempts=1",
+      "pass": true,
+      "detail": "{\"agentId\":\"ag_manual\",\"at\":1798536633104,\"attempts\":1,\"handle\":\"helper-one\",\"lastAt\":1798536653003,\"lastError\":\"\",\"nextAt\":0,\"resumes\":1,\"roomId\":\"room_e2e\",\"state\":\"done\",\"submitted\":true,\"submittedAt\":1798536633261}"
     }
   ]
 }

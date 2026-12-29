@@ -152,11 +152,12 @@ function snap(over = {}) {
   p2 = AP.planQueue(snap({ tasks: [{ id: 't9', message_id: 'm9', agent_id: 'ag1', status: 'delivered' }] }), { carried: c3, bindings, registry, cooldown, now });
   check('Q6: delivered task that Auto-Pilot already carried and failed → retry_ready', p2[0].state === 'retry_ready');
 
-  // crash mid-dispatch → stale after STALE_MS
+  // crash mid-dispatch → stale after STALE_MS → READ-ONLY resume (the prompt may already be on the site)
   const c4 = { t8: { roomId: 'room_test', handle: 'x', agentId: 'ag1', at: now, lastAt: now, state: 'dispatched', attempts: 1, nextAt: 0, lastError: '' } };
   const s8 = snap({ tasks: [{ id: 't8', message_id: 'm8', agent_id: 'ag1', status: 'delivered' }] });
   check('Q7: in-flight younger than STALE_MS stays in_flight', AP.planQueue(s8, { carried: c4, bindings, registry, cooldown, now: now + AP.STALE_MS - 1000 })[0].state === 'in_flight');
-  check('Q7: stale dispatched entry → retry_ready (crash recovery)', AP.planQueue(s8, { carried: c4, bindings, registry, cooldown, now: now + AP.STALE_MS + 1 })[0].state === 'retry_ready');
+  const stale8 = AP.planQueue(s8, { carried: c4, bindings, registry, cooldown, now: now + AP.STALE_MS + 1 })[0];
+  check('Q7: stale dispatched entry → resume_ready (read only, never retry_ready)', stale8.state === 'resume_ready' && stale8.resume === true && stale8.attempts === 1, JSON.stringify({ state: stale8.state, resume: stale8.resume, attempts: stale8.attempts }));
 
   // site / room cooldown
   const cd = {};
@@ -188,6 +189,73 @@ function snap(over = {}) {
 function plan_q_state(carried, now) {
   const s = snap({ tasks: [{ id: 't1', message_id: 'm1', agent_id: 'ag1', status: 'delivered' }] });
   return AP.planQueue(s, { carried, bindings: {}, registry, cooldown: {}, now })[0].state;
+}
+
+// ============================================================ 4b) submit lock: timeout never re-sends
+// Regression for the 180 s timeout duplicate-send bug: once the prompt reached the site (submitted),
+// planQueue must never return retry_ready again — only read-only resume states, then needs_human.
+{
+  const now = 20_000_000;
+  const bindings = {};
+  const s1 = snap({ tasks: [{ id: 't1', message_id: 'm1', agent_id: 'ag1', status: 'queued' }] });
+  const carried = {};
+  let item = AP.planQueue(s1, { carried, bindings, registry, cooldown: {}, now })[0];
+  const entry = AP.claimTask(carried, item, now);
+  AP.markDispatched(entry, now);
+  AP.markSubmitted(entry, now + 500);                       // content.js reported the prompt was submitted
+  check('SL1: markSubmitted locks the entry (state=submitted, submitted=true, attempts=1)', entry.state === 'submitted' && entry.submitted === true && entry.attempts === 1 && entry.submittedAt === now + 500, JSON.stringify(entry));
+  const during = AP.planQueue(s1, { carried, bindings, registry, cooldown: {}, now: now + 1000 })[0];
+  check('SL1: while waiting for the reply → in_flight (not runnable)', during.state === 'in_flight', during.state);
+
+  // 180 s timeout after submit
+  AP.markFailed(entry, 'timeout', now + 180_000, { delayMs: AP.RESUME_DELAY_MS });
+  const wait = AP.planQueue(s1, { carried, bindings, registry, cooldown: {}, now: now + 181_000 })[0];
+  check('SL2: timeout after submit → resume_wait (NOT retry_ready)', wait.state === 'resume_wait' && wait.resume === false && entry.state === 'failed' && entry.submitted === true, JSON.stringify({ state: wait.state, nextAt: wait.nextAt - now }));
+  const due = AP.planQueue(s1, { carried, bindings, registry, cooldown: {}, now: now + 180_000 + AP.RESUME_DELAY_MS })[0];
+  check('SL2: after RESUME_DELAY_MS → resume_ready with resume=true, attempts still 1', due.state === 'resume_ready' && due.resume === true && due.attempts === 1, JSON.stringify({ state: due.state, resume: due.resume, attempts: due.attempts }));
+
+  // a resume attempt times out again: still no resend; capped at MAX_RESUMES → needs_human
+  let t = now + 180_000 + AP.RESUME_DELAY_MS;
+  let sawRetryReady = false;
+  for (let i = 0; i < AP.MAX_RESUMES; i++) {
+    const it = AP.planQueue(s1, { carried, bindings, registry, cooldown: {}, now: t })[0];
+    if (it.state !== 'resume_ready' || it.resume !== true) sawRetryReady = true;
+    AP.noteResume(entry, t);
+    AP.markFailed(entry, 'timeout', t + 180_000, { delayMs: AP.RESUME_DELAY_MS });
+    t = t + 180_000 + AP.RESUME_DELAY_MS;
+  }
+  check('SL3: 4 timeouts (1 submit + 3 resumes) → retry_ready never appeared, attempts stayed 1', !sawRetryReady && entry.attempts === 1 && entry.resumes === AP.MAX_RESUMES, JSON.stringify({ attempts: entry.attempts, resumes: entry.resumes }));
+  const capped = AP.planQueue(s1, { carried, bindings, registry, cooldown: {}, now: t + 10_000_000 })[0];
+  check('SL3: after MAX_RESUMES → needs_human (not runnable, waits for the person)', capped.state === 'needs_human' && capped.resume === false, capped.state);
+
+  // "Retry failed" on a submitted entry re-arms READ-ONLY resume only
+  AP.resetFailed(carried);
+  const rearmed = AP.planQueue(s1, { carried, bindings, registry, cooldown: {}, now: t + 10_000_000 })[0];
+  check('SL4: resetFailed on a submitted entry → resume_ready (resume=true), never retry_ready', rearmed.state === 'resume_ready' && rearmed.resume === true && entry.submitted === true && entry.attempts === 1 && entry.resumes === 0, JSON.stringify({ state: rearmed.state, resume: rearmed.resume, resumes: entry.resumes }));
+
+  // resume could not find the page state → giveUp → needs_human
+  AP.markFailed(entry, 'resume_unavailable', t + 10_000_000, { noRetry: true });
+  const givenUp = AP.planQueue(s1, { carried, bindings, registry, cooldown: {}, now: t + 10_000_001 })[0];
+  check('SL5: resume_unavailable (noRetry) → needs_human, submitted lock stays', givenUp.state === 'needs_human' && entry.submitted === true && entry.giveUp === true, JSON.stringify({ state: givenUp.state, giveUp: entry.giveUp }));
+
+  // JOB_SUBMITTED arriving late (after the answer was already posted) must not undo done
+  const e2 = { state: 'failed', attempts: 1, lastAt: 1, submitted: false };
+  AP.markSucceeded(e2, now);
+  AP.markSubmitted(e2, now + 10);
+  check('SL6: markSubmitted after done keeps state=done and records submitted', e2.state === 'done' && e2.submitted === true, JSON.stringify(e2));
+
+  // an entry that was never submitted still retries normally (pre-submit failure = safe to retry)
+  const c2 = {};
+  const e3 = AP.claimTask(c2, AP.planQueue(s1, { carried: c2, bindings, registry, cooldown: {}, now })[0], now);
+  AP.markDispatched(e3, now);
+  AP.markFailed(e3, 'composer_not_found', now + 1000, { delayMs: 60000 });
+  const pre = AP.planQueue(s1, { carried: c2, bindings, registry, cooldown: {}, now: now + 61001 })[0];
+  check('SL7: pre-submit failure (composer_not_found) still → retry_ready (no lock was set)', pre.state === 'retry_ready' && !e3.submitted && pre.resume === false, pre.state);
+
+  // stored submitted entry that is stale (worker crashed after submit) → resume_ready, not retry_ready
+  const c3 = { t1: { roomId: 'room_test', handle: 'x', agentId: 'ag1', at: now, lastAt: now, state: 'submitted', submitted: true, attempts: 1, resumes: 0, nextAt: 0, lastError: '' } };
+  const st3 = AP.planQueue(s1, { carried: c3, bindings, registry, cooldown: {}, now: now + AP.STALE_MS + 1 })[0];
+  check('SL8: stale submitted entry → resume_ready (resume=true), never a resend', st3.state === 'resume_ready' && st3.resume === true, st3.state);
 }
 
 // ============================================================ 5) HTTP classification
@@ -273,6 +341,8 @@ function plan_q_state(carried, now) {
   check('M6: content.js uses the nokey-assist message source only', texts['content.js'].includes("'nokey-assist'") && !texts['content.js'].includes('duet-bridge'));
   check('M7: popup keeps the manual flow buttons', ['이 탭 입력창에 넣기', '선택한 글을 답으로'].every((t) => texts['popup.js'].includes(t)) && ['/carry', '/answer'].every((p) => texts['popup.js'].includes(p)));
   check('M8: kill switch cancels in-flight tab job and turns Auto-Pilot off', texts['background.js'].includes('CANCEL_JOB') && texts['background.js'].includes('emergencyStop') && texts['content.js'].includes('cancelFlag'));
+  check('M9: submit lock wired — content sends JOB_SUBMITTED, background persists it and resumes read-only', texts['content.js'].includes("type: 'JOB_SUBMITTED'") && texts['background.js'].includes("msg.type === 'JOB_SUBMITTED'") && texts['background.js'].includes('AP.markSubmitted') && texts['background.js'].includes('resume: true') && texts['content.js'].includes('async function resumeJob'));
+  check('M10: popup el() sets data-* through setAttribute (not Object.assign)', /setAttribute\(k, String\(v\)\)/.test(texts['popup.js']) && !texts['popup.js'].includes('Object.assign(document.createElement'));
 }
 
 const passed = results.filter((r) => r.pass).length;

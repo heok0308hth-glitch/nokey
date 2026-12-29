@@ -8,7 +8,12 @@
   var SCHEMA = 'nokey-autopilot/v1';
   var MAX_ATTEMPTS = 4;
   var BACKOFF_MS = [30 * 1000, 2 * 60 * 1000, 10 * 60 * 1000, 30 * 60 * 1000];
-  var STALE_MS = 6 * 60 * 1000;      // a 'dispatched' entry older than this is treated as crashed mid-job
+  var STALE_MS = 6 * 60 * 1000;      // a 'dispatched'/'submitted' entry older than this is treated as crashed mid-job
+  // Once the prompt has reached the site (entry.submitted), the task is NEVER typed/sent again:
+  // a timeout only re-reads the answer on the same page. Automatic read-only resumes are capped,
+  // then the task waits for a person.
+  var MAX_RESUMES = 3;
+  var RESUME_DELAY_MS = 15 * 1000;
   var MAX_CARRIED = 2000;
   var MAX_ALERTS = 12;
   var MAX_LOGS = 80;
@@ -133,8 +138,10 @@
 
   // ---------------------------------------------------------------- queue planning
   // snapshot: GET /v1/rooms/:id response. Returns one plan item per open manual task.
-  // item.state: ready | retry_ready | retry_wait | in_flight | failed_max | done | manual_carried |
-  //             unbound | site_cooldown | room_cooldown
+  // item.state: ready | retry_ready | retry_wait | resume_ready | resume_wait | needs_human | in_flight |
+  //             failed_max | done | manual_carried | unbound | site_cooldown | room_cooldown
+  // item.resume = true → the prompt was already sent (or may have been): only READ the reply,
+  //   never insert/submit the prompt again.
   function planQueue(snapshot, opts) {
     var o = opts || {}, now = o.now || Date.now(), out = [];
     if (!snapshot || !snapshot.room) return out;
@@ -153,18 +160,24 @@
         messageId: t.message_id, status: t.status,
         adapterId: res ? res.adapterId : '', auto: !!(res && res.auto),
         tabId: (typeof bind.tabId === 'number') ? bind.tabId : null,
-        state: 'ready', entry: entry, nextAt: 0, attempts: 0, cooldownUntil: 0,
+        state: 'ready', entry: entry, nextAt: 0, attempts: 0, cooldownUntil: 0, resume: false,
       };
       if (!res) item.state = 'unbound';
       else if (!entry && t.status === 'delivered') item.state = 'manual_carried';
       else if (entry) {
         item.attempts = entry.attempts || 0;
+        var staleRe = function () { return (entry.resumes || 0) >= MAX_RESUMES ? 'needs_human' : 'resume_ready'; };
         if (entry.state === 'done' || entry.state === 'cancelled') item.state = 'done';
-        else if (entry.state === 'dispatched') {
-          if (now - (entry.lastAt || entry.at || 0) > STALE_MS && (entry.attempts || 0) < MAX_ATTEMPTS) item.state = 'retry_ready';
+        else if (entry.state === 'dispatched' || entry.state === 'submitted') {
+          // mid-job crash (no result recorded): read only — the prompt may already be on the site.
+          if (now - (entry.lastAt || entry.at || 0) > STALE_MS) { item.state = staleRe(); if (item.state === 'resume_ready') item.resume = true; }
           else item.state = 'in_flight';
         } else if (entry.state === 'failed') {
-          if ((entry.attempts || 0) >= MAX_ATTEMPTS) item.state = 'failed_max';
+          if (entry.submitted) {
+            if (entry.giveUp || (entry.resumes || 0) >= MAX_RESUMES) item.state = 'needs_human';
+            else if ((entry.nextAt || 0) <= now) { item.state = 'resume_ready'; item.resume = true; }
+            else { item.state = 'resume_wait'; item.nextAt = entry.nextAt || 0; }
+          } else if ((entry.attempts || 0) >= MAX_ATTEMPTS) item.state = 'failed_max';
           else if ((entry.nextAt || 0) <= now) item.state = 'retry_ready';
           else { item.state = 'retry_wait'; item.nextAt = entry.nextAt || 0; }
         } else if (entry.state === 'claimed') {
@@ -195,6 +208,22 @@
     entry.state = 'dispatched'; entry.attempts = (entry.attempts || 0) + 1; entry.lastAt = now; entry.nextAt = 0;
     return entry;
   }
+  // Called as soon as the content script reports the prompt was actually submitted on the site.
+  // From here on the task is locked: timeouts/failures never lead to another submit.
+  function markSubmitted(entry, now) {
+    entry.submitted = true;
+    if (!entry.submittedAt) entry.submittedAt = now;
+    entry.lastAt = now;
+    if (entry.state !== 'done' && entry.state !== 'cancelled' && entry.state !== 'failed') entry.state = 'submitted';
+    return entry;
+  }
+  // A read-only re-check of the reply (no prompt inserted, no send).
+  function noteResume(entry, now) {
+    entry.resumes = (entry.resumes || 0) + 1;
+    entry.lastAt = now;
+    if (entry.state !== 'done' && entry.state !== 'cancelled') entry.state = 'submitted';
+    return entry;
+  }
   function markSucceeded(entry, now) {
     entry.state = 'done'; entry.lastAt = now; entry.nextAt = 0; entry.lastError = '';
     return entry;
@@ -204,11 +233,18 @@
     return entry;
   }
   // opts: { delayMs, noRetry }
+  // A failed entry that was already submitted (entry.submitted) only ever re-arms a read-only
+  // resume; a failed entry that was never submitted (composer missing, carry error, …) retries normally.
   function markFailed(entry, err, now, opts) {
     var o = opts || {};
     entry.state = 'failed'; entry.lastAt = now; entry.lastError = String(err || '').slice(0, 240);
     var attempts = entry.attempts || 0;
-    if (o.noRetry || attempts >= MAX_ATTEMPTS) entry.nextAt = 0;
+    if (o.noRetry) {
+      entry.nextAt = 0;
+      if (entry.submitted) entry.giveUp = true;
+    } else if (entry.submitted) {
+      entry.nextAt = now + (o.delayMs != null ? Math.max(0, Number(o.delayMs) || 0) : RESUME_DELAY_MS);
+    } else if (attempts >= MAX_ATTEMPTS) entry.nextAt = 0;
     else entry.nextAt = now + (o.delayMs != null ? Math.max(0, Number(o.delayMs) || 0) : backoffFor(attempts));
     return entry;
   }
@@ -216,7 +252,11 @@
     var n = 0;
     Object.keys(carried || {}).forEach(function (id) {
       var e = carried[id];
-      if (e && (e.state === 'failed' || e.state === 'cancelled')) { e.attempts = 0; e.nextAt = 0; e.state = 'failed'; e.lastError = ''; n++; }
+      if (!e || (e.state !== 'failed' && e.state !== 'cancelled')) return;
+      e.nextAt = 0; e.state = 'failed'; e.lastError = '';
+      if (e.submitted) { e.resumes = 0; delete e.giveUp; } // read-only resume again, never a resend
+      else e.attempts = 0;
+      n++;
     });
     return n;
   }
@@ -312,10 +352,12 @@
 
   var api = {
     SCHEMA: SCHEMA, MAX_ATTEMPTS: MAX_ATTEMPTS, BACKOFF_MS: BACKOFF_MS, STALE_MS: STALE_MS, MAX_ALERTS: MAX_ALERTS, MAX_LOGS: MAX_LOGS,
+    MAX_RESUMES: MAX_RESUMES, RESUME_DELAY_MS: RESUME_DELAY_MS,
     cleanHandle: cleanHandle, bindingKey: bindingKey, backoffFor: backoffFor, redactSecrets: redactSecrets,
     patternMatches: patternMatches, urlMatchesAny: urlMatchesAny, autoBindAdapter: autoBindAdapter, resolveAdapterFor: resolveAdapterFor,
     adapterConfigFor: adapterConfigFor, setCooldown: setCooldown, activeCooldown: activeCooldown, cleanCooldowns: cleanCooldowns,
-    planQueue: planQueue, claimTask: claimTask, markDispatched: markDispatched, markSucceeded: markSucceeded, markCancelled: markCancelled,
+    planQueue: planQueue, claimTask: claimTask, markDispatched: markDispatched, markSubmitted: markSubmitted, noteResume: noteResume,
+    markSucceeded: markSucceeded, markCancelled: markCancelled,
     markFailed: markFailed, resetFailed: resetFailed, pruneCarried: pruneCarried,
     headerValue: headerValue, parseRetryAfter: parseRetryAfter, errorInfo: errorInfo, classifyHttp: classifyHttp,
     addAlert: addAlert, addLog: addLog, sanitizeBindings: sanitizeBindings,

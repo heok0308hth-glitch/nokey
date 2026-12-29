@@ -12,6 +12,9 @@
 //   - No API keys, no vendor names in this file (site rules live in adapters/registry.json only).
 //   - Every task is claimed in chrome.storage.local (autopilot.carried) BEFORE the tab is touched,
 //     so a re-delivered or re-polled task is never sent twice.
+//   - Once the content script reports the prompt was SUBMITTED (JOB_SUBMITTED → entry.submitted),
+//     the task is locked: a timeout or crash only re-READS the reply on the page (resume), never
+//     inserts or sends the prompt again. After MAX_RESUMES read-only resumes it waits for a person.
 //   - Per-task retry backoff, room/site cooldowns, login-required and usage-limit alerts.
 //   - Emergency Stop: turns Auto-Pilot off, clears the schedule, cancels the in-flight tab job.
 //   - No fake state: everything shown in the popup comes from real HTTP/DOM results.
@@ -323,10 +326,11 @@ async function cycle() {
     taskId: p.taskId, roomId: p.roomId, handle: p.handle, adapterId: p.adapterId, auto: p.auto,
     state: p.state, attempts: p.attempts, nextAt: p.nextAt || (p.entry && p.entry.nextAt) || 0,
     cooldownUntil: p.cooldownUntil || 0, tabId: p.tabId, error: (p.entry && p.entry.lastError) || '',
+    resume: !!p.resume, resumes: (p.entry && p.entry.resumes) || 0, submitted: !!(p.entry && p.entry.submitted),
   }));
 
   // 4) run the first runnable task whose tab + permission are ready
-  const runnable = plan.filter((p) => p.state === 'ready' || p.state === 'retry_ready');
+  const runnable = plan.filter((p) => p.state === 'ready' || p.state === 'retry_ready' || p.state === 'resume_ready');
   let chosen = null;
   for (const item of runnable) {
     const row = state.queue.find((q) => q.taskId === item.taskId);
@@ -344,11 +348,14 @@ async function cycle() {
   }
 
   if (!chosen) {
-    const anyCooldown = plan.some((p) => p.state === 'site_cooldown' || p.state === 'room_cooldown' || p.state === 'retry_wait');
+    const anyCooldown = plan.some((p) => p.state === 'site_cooldown' || p.state === 'room_cooldown' || p.state === 'retry_wait' || p.state === 'resume_wait');
     const pending = plan.filter((p) => !['done', 'manual_carried'].includes(p.state));
+    const onlyHuman = pending.length > 0 && pending.every((p) => p.state === 'needs_human');
     state.phase = pending.length ? (anyCooldown ? 'WAITING' : 'IDLE') : 'IDLE';
     state.detail = pending.length
-      ? (anyCooldown ? '대기 중 — 다음 재시도/쿨다운을 기다립니다.' : '할 일은 있지만 지금 실행할 수 없습니다 (사이트 탭·권한·연결 확인).')
+      ? (onlyHuman
+        ? '사람 확인이 필요한 작업이 있습니다 — 사이트 탭에서 답을 확인해 "선택한 글을 답으로"로 올리세요.'
+        : (anyCooldown ? '대기 중 — 다음 재시도/쿨다운을 기다립니다.' : '할 일은 있지만 지금 실행할 수 없습니다 (사이트 탭·권한·연결 확인).'))
       : '대기 중인 수동 작업이 없습니다.';
     await pushState();
     return DEFAULT_POLL_MS;
@@ -397,6 +404,40 @@ async function executeJob(chosen, room, snapshot) {
   const { item, adapterConfig, tab } = chosen;
   const epoch = stopEpoch;
   const t = nowMs();
+
+  // 0) Read-only resume: an earlier attempt already put this prompt on the site (entry.submitted).
+  //    Never fetch or re-mark the carry here, and never type the prompt again — only read the reply.
+  if (item.resume) {
+    const rentry = item.entry;
+    if (!rentry) return;
+    AP.noteResume(rentry, t);
+    await saveCarried();
+    active = { taskId: item.taskId, handle: item.handle, adapterId: item.adapterId, tabId: tab.id, since: nowMs(), resume: true };
+    state.active = clone(active);
+    state.phase = 'RUNNING';
+    state.detail = `@${item.handle} → ${adapterConfig.label} 응답 읽기 중 (재전송 없음)`;
+    if (chosen.row) chosen.row.state = 'running';
+    await pushState();
+
+    let rres;
+    try {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
+      rres = await sendJob(tab.id, { jobId: item.taskId, adapterId: item.adapterId, adapter: adapterConfig, resume: true });
+    } catch (e) {
+      rres = { ok: false, error: 'tab_error', detail: String((e && e.message) || e) };
+    } finally {
+      active = null; state.active = null;
+    }
+    const tr = nowMs();
+    if (epoch !== stopEpoch || !enabled) {
+      AP.markCancelled(rentry, tr);
+      addLog('warn', '즉시 중지로 작업 취소됨');
+      await saveCarried(); return;
+    }
+    await handleJobResult(rres, chosen, room, rentry, tr);
+    await saveCarried();
+    return;
+  }
 
   // 1) read the prompt the room prepared for this manual task
   let carryGet;
@@ -465,6 +506,14 @@ async function executeJob(chosen, room, snapshot) {
     await saveCarried(); return;
   }
 
+  await handleJobResult(res, chosen, room, entry, t1);
+  await saveCarried();
+}
+
+// Turn a content-script result into state: post the answer, record a limit, or schedule what comes next.
+// If entry.submitted is true the prompt is already on the site: failures only schedule read-only resumes.
+async function handleJobResult(res, chosen, room, entry, t1) {
+  const { item } = chosen;
   const record = (ok, code, text) => { state.lastResult = { taskId: item.taskId, handle: item.handle, ok: !!ok, code: code || '', text: compact(text || '', 120), at: t1 }; };
 
   if (res && res.ok && res.text) {
@@ -474,7 +523,7 @@ async function executeJob(chosen, room, snapshot) {
     catch (e) { ans = { ok: false, status: 0, data: { error: { code: 'network', message: String((e && e.message) || e) } }, headers: null }; }
     if (ans.ok) {
       AP.markSucceeded(entry, t1);
-      addLog('ok', `@${item.handle} 답 등록 완료 (${compact(item.taskId, 14)})`);
+      addLog('ok', `@${item.handle} 답 등록 완료 (${compact(item.taskId, 14)}${res.resume ? ', 답 읽기 재개' : ''})`);
       record(true, 'answered', '답을 방에 등록했습니다.');
       state.phase = 'IDLE'; state.detail = '답을 등록했습니다.';
     } else {
@@ -516,21 +565,27 @@ async function executeJob(chosen, room, snapshot) {
     const code = (res && res.error) || 'no_response';
     let delayMs = 30000;
     if (code === 'composer_not_found' || code === 'tab_unreachable' || code === 'tab_error') delayMs = 60000;
-    if (code === 'timeout') delayMs = 120000;
-    AP.markFailed(entry, code, t1, { delayMs });
+    if (code === 'timeout') delayMs = entry.submitted ? AP.RESUME_DELAY_MS : 120000;
+    const noRetry = code === 'resume_unavailable';
+    AP.markFailed(entry, code, t1, noRetry ? { noRetry: true } : { delayMs });
     const texts = {
       composer_not_found: '입력창을 찾지 못했습니다 — 사이트 화면이 바뀌었을 수 있습니다. 탭을 열어 확인하세요.',
-      timeout: '응답 시간이 초과되었습니다 (180초).',
+      timeout: entry.submitted ? '응답 시간이 초과되었습니다 — 같은 요청은 다시 보내지 않고 답만 다시 읽습니다.' : '응답 시간이 초과되었습니다 (180초).',
+      resume_unavailable: '이미 사이트에 보낸 요청입니다 — 자동으로 다시 보내지 않습니다. 사이트 탭에서 답을 확인한 뒤 "선택한 글을 답으로"로 올리세요.',
       tab_unreachable: '탭에 연결하지 못했습니다 — 탭을 새로고침해 주세요.',
       tab_error: '탭에 스크립트를 넣지 못했습니다 — 사이트 권한을 확인하세요.',
       no_response: '탭에서 응답이 오지 않았습니다.',
     };
     addAlert({ kind: 'error', code, site: item.adapterId, handle: item.handle, text: texts[code] || ('탭 작업 실패: ' + code) });
-    addLog('error', `@${item.handle} 탭 작업 실패: ${code} (${fmtEta(delayMs)} 후 재시도)`);
+    addLog('error', `@${item.handle} 탭 작업 실패: ${code}${entry.submitted ? ' (재전송 잠금 유지)' : (' (' + fmtEta(delayMs) + ' 후 재시도)')}`);
     record(false, code, (res && res.detail) || '');
-    state.phase = 'WAITING'; state.detail = '탭 작업 실패 (' + code + ') — ' + fmtEta(delayMs) + ' 후 재시도';
+    state.phase = 'WAITING';
+    state.detail = code === 'resume_unavailable'
+      ? '답을 다시 읽지 못했습니다 — 사람 확인 필요'
+      : (code === 'timeout' && entry.submitted)
+        ? '응답 대기 — 같은 요청은 다시 보내지 않고 답만 다시 읽습니다'
+        : ('탭 작업 실패 (' + code + ') — ' + fmtEta(delayMs) + ' 후 재시도');
   }
-  await saveCarried();
 }
 
 // ------------------------------------------------------------------ emergency stop
@@ -596,7 +651,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await init();
       // NOTE: these handlers never call loadCfg() while a tab job may be running — replacing the
       // module's carried/cooldown objects mid-job would make executeJob save a stale copy.
-      if (msg.type === 'GET_STATE') {
+      if (msg.type === 'JOB_SUBMITTED') {
+        // The content script just put the prompt on the site. Persist the submit lock before anything else:
+        // from here a timeout/crash may only re-read the reply, never send the prompt again.
+        const id = String(msg.taskId || '');
+        const e = carried[id];
+        if (e && !e.submitted) {
+          AP.markSubmitted(e, nowMs());
+          await saveCarried();
+          addLog('info', `@${e.handle || '?'} 사이트에 전송됨 — 재전송 잠금 (${compact(id, 14)})`);
+          await pushState();
+        }
+        sendResponse({ ok: true, submitted: !!(e && e.submitted) });
+      } else if (msg.type === 'GET_STATE') {
         sendResponse({ ok: true, state: publicState() });
       } else if (msg.type === 'POLL_NOW') {
         if (busy) { queuedTick = true; sendResponse({ ok: true, state: publicState() }); return; }

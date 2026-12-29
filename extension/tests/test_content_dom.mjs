@@ -249,6 +249,32 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
   await page.close();
 }
 
+// ---- D8 timeout → read-only resume returns the reply without re-submitting ----
+{
+  const page = await loadPage(base + '/chat?mode=slow'); // ~6.2 s stream
+  const res1 = await runJob(page, makeJob('d8', 'Slow prompt that outlives the first wait.', fastCfg({ completion: { timeoutMs: 1500, stabilizeMs: 500 } })));
+  const mock1 = await page.evaluate(() => window.__mockGet());
+  const sent1 = await page.evaluate(() => window.__sent.slice());
+  check('D8: first wait times out with error=timeout + submitted=true', res1 && res1.error === 'timeout' && res1.submitted === true, res1 && JSON.stringify(res1).slice(0, 180));
+  check('D8: content announced JOB_SUBMITTED to the background right after the send', sent1.some((m) => m.type === 'JOB_SUBMITTED' && m.taskId === 'd8'), JSON.stringify(sent1.map((m) => m.type)));
+  check('D8: prompt reached the tab exactly once during the timeout', mock1.submits.length === 1, mock1.submits.length);
+  const res2 = await runJob(page, { jobId: 'd8', adapterId, adapter: fastCfg({ completion: { timeoutMs: 15000, stabilizeMs: 500 } }), resume: true });
+  const mock2 = await page.evaluate(() => window.__mockGet());
+  check('D8: resume returns the finished reply (resume=true) and NEVER submits the prompt again', res2 && res2.ok === true && res2.resume === true && String(res2.text || '').startsWith('DOM-ANSWER-1') && mock2.submits.length === 1, res2 && JSON.stringify({ ok: res2.ok, error: res2.error, text: String(res2.text || '').slice(0, 60), submits: mock2.submits.length }));
+  await page.close();
+}
+
+// ---- D9 resume on a page with no saved job state → resume_unavailable, nothing typed/sent ----
+{
+  const page = await loadPage(base + '/chat');
+  const res = await runJob(page, { jobId: 'never-submitted', adapterId, adapter: fastCfg({ completion: { timeoutMs: 2000 } }), resume: true });
+  const mock = await page.evaluate(() => window.__mockGet());
+  const typed = await page.evaluate(() => (document.querySelector('.ProseMirror').innerText || '').trim());
+  check('D9: resume with no saved page state -> resume_unavailable (no send)', res && res.error === 'resume_unavailable' && res.ok !== true && mock.submits.length === 0, res && JSON.stringify(res));
+  check('D9: composer stayed empty on resume_unavailable', typed === '', JSON.stringify(typed.slice(0, 40)));
+  await page.close();
+}
+
 await context.close();
 await browser.close();
 await new Promise((r) => server.close(r));

@@ -4,7 +4,18 @@ const Core = globalThis.NokeyCore, AP = globalThis.NokeyAutoPilot;
 const ko = (navigator.language || '').startsWith('ko'), T = (k, e) => (ko ? k : e), $ = (i) => document.getElementById(i);
 const say = (s) => { $('msg').textContent = s; };
 const DEFAULT_ORIGIN = 'https://nokey.sealnote.workers.dev';
-const el = (t, p = {}, ...c) => { const e = Object.assign(document.createElement(t), p); e.append(...c); return e; };
+const el = (t, p = {}, ...c) => {
+  const e = document.createElement(t);
+  for (const [k, v] of Object.entries(p)) {
+    if (v === undefined || v === null) continue;
+    // data-*/aria-* are not element properties: assign them as real attributes so popup.css selectors like
+    // .q[data-state=…] and .alert[data-kind=limit] actually match.
+    if (k in e && !k.startsWith('data-') && !k.startsWith('aria-')) e[k] = v;
+    else e.setAttribute(k, String(v));
+  }
+  e.append(...c);
+  return e;
+};
 
 let origin = '', registry = null, me = null, meRooms = [], snapshots = [];
 let state = null, bindings = {}, roomSel = 'auto';
@@ -46,6 +57,7 @@ const PHASE = { OFF: ['꺼짐', 'Off'], IDLE: ['대기', 'Idle'], RUNNING: ['실
 function phaseText(p) { const v = PHASE[p] || [p, p]; return T(v[0], v[1]); }
 const QSTATE = {
   ready: ['준비됨', 'Ready'], retry_ready: ['재시도 준비', 'Retry ready'], retry_wait: ['재시도 대기', 'Retry wait'], in_flight: ['실행 중', 'In flight'],
+  resume_ready: ['답 읽기 준비', 'Read reply ready'], resume_wait: ['답 읽기 대기', 'Read reply wait'], needs_human: ['사람 확인 필요', 'Needs you'],
   running: ['실행 중', 'Running'], failed_max: ['실패 (재시도 한도)', 'Failed (max)'], done: ['완료', 'Done'], manual_carried: ['수동으로 전달됨', 'Delivered by hand'],
   unbound: ['사이트 연결 필요', 'Bind a site'], site_cooldown: ['사이트 대기', 'Site cooldown'], room_cooldown: ['방 대기', 'Room cooldown'],
   no_tab: ['사이트 탭 없음', 'Site tab not open'], need_permission: ['사이트 권한 필요', 'Site permission needed'],
@@ -95,7 +107,7 @@ async function renderPilot() {
     const cd = (st.cooldowns || []).filter((c) => c.until > now);
     $('apCooldown').hidden = !cd.length;
     $('apCooldown').textContent = T('대기/한도 해제', 'Clear cooldown');
-    const failed = (st.queue || []).some((q) => q.state === 'failed_max' || q.error);
+    const failed = (st.queue || []).some((q) => q.state === 'failed_max' || q.state === 'needs_human' || q.error);
     $('apRetry').hidden = !failed;
     $('apRetry').textContent = T('실패 항목 다시 시도', 'Retry failed');
 

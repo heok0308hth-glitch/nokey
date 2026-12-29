@@ -339,6 +339,11 @@ if (ans1) {
   // make sure the tab really started streaming
   const streaming = await waitFor(async () => (await sitePage.evaluate(() => !!document.querySelector('[data-testid="stop-button"]'))), 8000, 100);
   check('E6: mock tab is mid-stream (stop button visible)', !!streaming);
+  const runningRow = await waitFor(async () => popup.evaluate(() => {
+    const r = [...document.querySelectorAll('#apQueue .q')].find((e) => e.getAttribute('data-state') === 'running');
+    return r ? { task: r.getAttribute('data-task'), state: r.getAttribute('data-state'), stColor: getComputedStyle(r.querySelector('.st')).color } : null;
+  }), 6000, 100);
+  check('E6: popup queue row carries real data-state/data-task attributes while running (el() fix)', !!runningRow && runningRow.task === 't_e2e3', JSON.stringify(runningRow));
   const stopRes = await sendMsg({ type: 'STOP' });
   check('E6: STOP returns state.phase=STOPPED and turns autopilot.enabled false', stopRes && stopRes.ok && stopRes.state.phase === 'STOPPED' && (await stored())['autopilot.enabled'] === false, stopRes && stopRes.state && stopRes.state.phase);
   const cancelled = await waitFor(async () => { const st = await stored(); const e = st['autopilot.carried'] && st['autopilot.carried'].t_e2e3; return e && e.state === 'cancelled' ? e : null; }, 8000, 150);
@@ -356,6 +361,12 @@ if (ans1) {
       return v.rows === 0 && v.running === 0 && v.badge === 'STOPPED' ? v : null;
     }, 6000, 200);
     check('E6: popup after STOP shows Stopped badge and no Running row', !!ui && ui.rows === 0 && ui.running === 0 && ui.badge === 'STOPPED', JSON.stringify(ui || await popup.evaluate(() => ({ rows: document.querySelectorAll('#apQueue .q').length, badge: (document.getElementById('apPhase') || {}).getAttribute('data-phase') }))));
+    const attrUi = await waitFor(async () => popup.evaluate(() => {
+      const stopped = document.querySelector('#apAlerts .alert[data-kind="stopped"]');
+      const alertKinds = [...document.querySelectorAll('#apAlerts .alert')].map((e) => e.getAttribute('data-kind'));
+      return stopped ? { stoppedKind: stopped.getAttribute('data-kind'), alertKinds, bg: getComputedStyle(stopped).backgroundColor } : null;
+    }), 4000, 150);
+    check('E6: popup el() sets data-kind as a real attribute so .alert[data-kind=stopped] CSS matches', !!attrUi && attrUi.stoppedKind === 'stopped' && attrUi.bg !== 'rgb(244, 247, 251)', JSON.stringify(attrUi));
   }
   await sitePage.evaluate(() => window.__mockSet('slowMode', false));
 }
@@ -397,6 +408,79 @@ if (ans1) {
 }
 
 await context.close();
+
+// ===========================================================================
+// Scenario 7 — wait-timeout duplicate-send regression (shortened-timeout copy of the same extension)
+// The old code re-sent the same prompt up to 4 times after a 180 s timeout. Now the timeout must
+// only re-READ the reply (resume): total submits to the site = 1.
+// ===========================================================================
+{
+  const SRC = ROOT;                                         // extension/
+  const FAST_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'nokey-assist-fast-'));
+  const FAST_DIR = path.join(FAST_TMP, 'extension');
+  fs.cpSync(SRC, FAST_DIR, { recursive: true });
+  const regPath = path.join(FAST_DIR, 'adapters', 'registry.json');
+  const fastReg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+  const FAST_TIMEOUT = 4000, FAST_STABLE = 800;
+  fastReg.shared.timeoutMs = FAST_TIMEOUT; fastReg.shared.stabilizeMs = FAST_STABLE;
+  for (const a of Object.values(fastReg.adapters)) a.completion = { ...(a.completion || {}), timeoutMs: FAST_TIMEOUT, stabilizeMs: FAST_STABLE, pollMs: 100 };
+  fs.writeFileSync(regPath, JSON.stringify(fastReg, null, 2));
+
+  const PROFILE2 = fs.mkdtempSync(path.join(os.tmpdir(), 'nokey-assist-e2e-fast-'));
+  const opts2 = { channel: 'chromium', headless: true, args: ['--disable-extensions-except=' + FAST_DIR, '--load-extension=' + FAST_DIR, '--no-sandbox', '--disable-gpu'] };
+  let ctx2 = await chromium.launchPersistentContext(PROFILE2, opts2);
+  let sw2 = ctx2.serviceWorkers()[0]; if (!sw2) sw2 = await ctx2.waitForEvent('serviceworker', { timeout: 20000 });
+  const extId2 = new URL(sw2.url()).host;
+  await ctx2.close(); await sleep(500);
+  {
+    const fp = path.join(PROFILE2, 'Default', 'Preferences');
+    const prefs = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    const ext = prefs.extensions.settings[extId2];
+    for (const k of ['active_permissions', 'granted_permissions']) {
+      if (!ext[k]) ext[k] = { api: [], explicit_host: [], manifest_permissions: [], scriptable_host: [] };
+      for (const t of ['explicit_host', 'scriptable_host']) {
+        if (!Array.isArray(ext[k][t])) ext[k][t] = [];
+        for (const o of [SITE_ORIGIN_PATTERN, 'http://127.0.0.1/*']) if (!ext[k][t].includes(o)) ext[k][t].push(o);
+      }
+    }
+    fs.writeFileSync(fp, JSON.stringify(prefs));
+  }
+  ctx2 = await chromium.launchPersistentContext(PROFILE2, opts2);
+  sw2 = ctx2.serviceWorkers()[0]; if (!sw2) sw2 = await ctx2.waitForEvent('serviceworker', { timeout: 20000 });
+  await ctx2.route(SITE_PREFIX + '**', (route) => route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: MOCK_SITE }));
+  const site2 = await ctx2.newPage();
+  await site2.goto(SITE_URL);
+  await site2.waitForFunction(() => !!window.__mockGet, null, { timeout: 10000 });
+  const cookie2 = await ctx2.newPage(); await cookie2.goto(BASE + '/setcookie'); await cookie2.waitForTimeout(200); await cookie2.close();
+  await sw2.evaluate(({ base, key, site }) => chrome.storage.local.set({
+    origin: base, 'autopilot.roomId': 'auto', 'autopilot.bindings': { [key]: { site, tabId: null } }, 'autopilot.enabled': false,
+  }), { base: BASE, key: 'room_e2e::ag_manual', site: ADAPTER_ID });
+  const store2 = async () => sw2.evaluate(() => chrome.storage.local.get(null));
+
+  await site2.evaluate(() => window.__mockSet('slowMode', true)); // 40 chunks × 300 ms ≈ 12 s stream > FAST_TIMEOUT
+  injectTask('t_e2e_timeout', '@helper-one question whose answer outlives the wait timeout.');
+  await sw2.evaluate(() => chrome.storage.local.set({ 'autopilot.enabled': true }));
+
+  const locked = await waitFor(async () => { const e = ((await store2())['autopilot.carried'] || {}).t_e2e_timeout; return e && e.submitted === true ? e : null; }, 20000, 200);
+  check('E9: JOB_SUBMITTED persisted the submit lock (entry.submitted=true) right after the prompt was sent', !!locked && locked.attempts === 1, JSON.stringify(locked));
+  const timeoutEntry = await waitFor(async () => { const e = ((await store2())['autopilot.carried'] || {}).t_e2e_timeout; return e && e.state === 'failed' && e.lastError === 'timeout' ? e : null; }, FAST_TIMEOUT + 15000, 200);
+  check('E9: wait timeout after submit → failed/timeout with submitted=true, attempts=1, resumes=0 (no re-arm for send)', !!timeoutEntry && timeoutEntry.submitted === true && timeoutEntry.attempts === 1 && (timeoutEntry.resumes || 0) === 0, JSON.stringify(timeoutEntry));
+  const midS = await T();
+  const mockMid = await site2.evaluate(() => window.__mockGet());
+  check('E9: at the timeout the site had received the prompt ONLY ONCE', mockMid.submits.length === 1, 'submits=' + mockMid.submits.length + ' task=' + (midS.tasks.find((t) => t.id === 't_e2e_timeout') || {}).status);
+
+  const ansT = await waitFor(async () => { const s = await T(); return s.answers.find((a) => a.taskId === 't_e2e_timeout'); }, 60000, 300);
+  const mockEnd = await site2.evaluate(() => window.__mockGet());
+  const finalS = await T();
+  const entryEnd = ((await store2())['autopilot.carried'] || {}).t_e2e_timeout || {};
+  check('E9: after the timeout the answer was read by read-only resume and posted once', !!ansT && /E2E-ANSWER-1/.test(ansT.text) && finalS.answers.filter((a) => a.taskId === 't_e2e_timeout').length === 1, ansT ? ansT.text.slice(0, 90) : 'timeout');
+  check('E9: total prompt submits to the site = 1 across the timeout (old code sent up to 4)', mockEnd.submits.length === 1, 'submits=' + mockEnd.submits.length);
+  check('E9: carry GET/POST each called once (resume does not re-carry)', finalS.carryGets.filter((c) => c.taskId === 't_e2e_timeout').length === 1 && finalS.carryPosts.filter((c) => c.taskId === 't_e2e_timeout').length === 1, JSON.stringify({ g: finalS.carryGets.filter((c) => c.taskId === 't_e2e_timeout').length, p: finalS.carryPosts.filter((c) => c.taskId === 't_e2e_timeout').length }));
+  check('E9: carried entry ended done with resumes≥1, submitted=true, attempts=1', entryEnd.state === 'done' && entryEnd.submitted === true && entryEnd.attempts === 1 && (entryEnd.resumes || 0) >= 1, JSON.stringify(entryEnd));
+
+  await ctx2.close();
+  try { fs.rmSync(PROFILE2, { recursive: true, force: true }); fs.rmSync(FAST_TMP, { recursive: true, force: true }); } catch { /* ignore */ }
+}
 await new Promise((r) => server.close(r));
 
 const passed = results.filter((r) => r.pass).length;
