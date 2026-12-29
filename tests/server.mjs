@@ -141,9 +141,66 @@ try {
 
   section("MCP (C-06) — 공식 SDK 클라이언트");
   const mk = async (u, h) => { const c = new Client({ name: "t", version: "1" }); await c.connect(new StreamableHTTPClientTransport(new URL(u), h ? { requestInit: { headers: h } } : {})); return c; };
-  const mc = await mk(rot.mcp_url.replace(ac.token, ac.token)); const tl = (await mc.listTools()).tools; check("주소 한 줄로 연결, 도구 7개", tl.length === 7, tl.length); await A.say("@claude via mcp please"); const mi = (await mc.callTool({ name: "nokey_get_inbox", arguments: {} })).structuredContent, mt = mi.tasks.find((t) => t.body.includes("via mcp"));
+  const mc = await mk(rot.mcp_url.replace(ac.token, ac.token)); const tl = (await mc.listTools()).tools; check("주소 한 줄로 연결, 도구 8개", tl.length === 8, tl.length); await A.say("@claude via mcp please"); const mi = (await mc.callTool({ name: "nokey_get_inbox", arguments: {} })).structuredContent, mt = mi.tasks.find((t) => t.body.includes("via mcp"));
   const mp = await mc.callTool({ name: "nokey_post_message", arguments: { body: "done over MCP", task_id: mt.task_id } }); check("MCP로 읽고 답한다", !mp.isError && (await A.state()).messages.some((m) => m.body === "done over MCP" && m.reply_to === mt.message_id)); check("도구 오류는 isError로", (await mc.callTool({ name: "nokey_read_doc", arguments: { doc_id: "nope" } })).isError === true);
   const mh = await mk(BASE + "/mcp", { Authorization: "Bearer " + ac.token }); check("헤더 방식도 된다", (await mh.callTool({ name: "duet_get_inbox", arguments: {} })).isError !== true); let bad = false; try { await mk(BASE + "/mcp/nka_" + A.rid + "_" + "0".repeat(48)); const c = await mk(BASE + "/mcp/nka_" + A.rid + "_" + "0".repeat(48)); await c.callTool({ name: "nokey_get_inbox", arguments: {} }); } catch { bad = true; } check("틀린 토큰은 막힌다", bad); await mc.close(); await mh.close();
+
+  section("실시간 대기 도구 (PR-2.5) — nokey_wait_for_message · pending 힌트 · GET SSE");
+  const RN = new User("Rina"); await RN.room("실시간 대기 시험"); const pusher = await RN.agent("Pusher", { handle: "pusher", provider: "p1" }), rq = await RN.agent("Quiet", { handle: "quiet", provider: "p2" });
+  await agent(pusher.token, "GET", "/inbox"); await agent(rq.token, "GET", "/inbox");
+  const rc = await mk(`${BASE}/mcp/${pusher.token}`), rtl = (await rc.listTools()).tools, wt = rtl.find((t) => t.name === "nokey_wait_for_message");
+  check("MCP 도구 8개 (nokey_wait_for_message 포함)", rtl.length === 8 && !!wt, rtl.map((t) => t.name));
+  check("대기 도구: timeout_seconds 0~55 + 다시 호출 안내 문구", wt.inputSchema.properties.timeout_seconds.maximum === 55 && wt.inputSchema.properties.timeout_seconds.minimum === 0 && /call this tool again/i.test(wt.description), wt.description.slice(-120));
+  const idleToolT = Date.now(), idleTool = await rc.callTool({ name: "nokey_wait_for_message", arguments: { timeout_seconds: 1 } });
+  check("MCP 도구 timeout_seconds=1 빈 방 → idle · queued 0 · pending_tasks 0 · _meta", idleTool.structuredContent.status === "idle" && idleTool.structuredContent.queued === 0 && idleTool.structuredContent.pending_tasks === 0 && idleTool._meta?.nokey?.pending_tasks === 0 && Date.now() - idleToolT >= 900 && Date.now() - idleToolT < 3000, { ms: Date.now() - idleToolT, b: idleTool.structuredContent.status });
+  // ① 이미 queued 작업이 있으면 0ms 즉시 반환 (메시지 + 문서 요약 + task_id)
+  await RN.say("@pusher 대기 시험: 바로 답해줘");
+  const iT = Date.now(), wi = await rc.callTool({ name: "nokey_wait_for_message", arguments: { timeout_seconds: 20 } }), idt = Date.now() - iT, wib = wi.structuredContent;
+  check("queued 작업 있으면 즉시 반환 (<500ms, status=message, queued=1)", !wi.isError && wib.status === "message" && idt < 500 && wib.queued === 1 && wib.tasks.length === 1 && !!wib.tasks[0].task_id, { idt, status: wib.status, queued: wib.queued });
+  check("즉시 반환에 메시지·문서 요약·task_id·pending_tasks·next_action", wib.tasks[0].body.includes("바로 답해줘") && wib.messages.some((m) => m.body.includes("바로 답해줘")) && wib.documents.length >= 1 && wib.pending_tasks === 1 && typeof wib.next_action === "string" && wib.waited_ms < 500, { n: wib.messages.length, d: wib.documents.length, w: wib.waited_ms });
+  const postAns = await rc.callTool({ name: "nokey_post_message", arguments: { body: "답 왔습니다", task_id: wib.tasks[0].task_id } });
+  check("답한 뒤 nokey_post_message 응답: pending_tasks 0 · next_action(대기 도구 안내) · _meta", postAns.structuredContent.pending_tasks === 0 && /nokey_wait_for_message/.test(postAns.structuredContent.next_action) && postAns._meta?.nokey?.pending_tasks === 0, { p: postAns.structuredContent.pending_tasks, m: postAns._meta });
+  // ② 빈 방에서 대기 → 1초 뒤 새 메시지 → 즉시 깨움
+  const wp = agent(rq.token, "GET", "/wait?timeout_seconds=15"); await sleep(1000); const tp = Date.now(); await RN.say("모두에게: 일정 확정"); const wres = await wp; const wakeMs = Date.now() - tp;
+  check("대기 중 새 메시지 → 500ms 안에 깨어남 (status=message, woken=true)", wres.status === 200 && wres.body.status === "message" && wres.body.woken === true && wakeMs < 500 && wres.body.messages.some((m) => m.body.includes("일정 확정")), { wakeMs, waited_ms: wres.body.waited_ms });
+  check("깨어난 응답 waited_ms ≈ 1000", wres.body.waited_ms >= 900 && wres.body.waited_ms < 2500, wres.body.waited_ms);
+  // ③ @멘션은 작업(task_id)과 함께 즉시 도착
+  const wp2 = agent(rq.token, "GET", "/wait?timeout_seconds=15"); await sleep(400); const tm = Date.now(); await RN.say("@quiet 작업 확인해줘"); const wres2 = await wp2; const mentionMs = Date.now() - tm;
+  check("@quiet 멘션 → task_id와 함께 500ms 안에", wres2.body.status === "message" && mentionMs < 500 && wres2.body.tasks.length === 1 && wres2.body.tasks[0].body.includes("작업 확인해줘") && wres2.body.pending_tasks === 1, { mentionMs, tasks: wres2.body.tasks.length });
+  await agent(rq.token, "POST", "/messages", { body: "확인함", task_id: wres2.body.tasks[0].task_id });
+  // ④ 타임아웃 → {status:"idle", queued:0}
+  const ti = Date.now(); const wi2 = await agent(rq.token, "GET", "/wait?timeout_seconds=1"); const idleMs = Date.now() - ti;
+  check("빈 방 타임아웃 → {status:'idle', queued:0}", wi2.status === 200 && wi2.body.status === "idle" && wi2.body.queued === 0 && idleMs >= 900 && idleMs < 3000, { idleMs, s: wi2.body.status, q: wi2.body.queued });
+  const w0 = await agent(rq.token, "GET", "/wait?timeout_seconds=0"); check("timeout_seconds 0 → 즉시 idle", w0.body.status === "idle" && w0.body.queued === 0 && w0.body.waited_ms < 300, w0.body.waited_ms);
+  // ⑤ 자기 메시지로는 깨지 않는다
+  const ws1 = agent(rq.token, "GET", "/wait?timeout_seconds=1"); await sleep(250); await agent(rq.token, "POST", "/messages", { body: "혼잣말" }); const wsr = await ws1;
+  check("자기가 보낸 메시지로는 깨지 않는다 (idle)", wsr.body.status === "idle" && wsr.body.queued === 0 && wsr.body.waited_ms >= 900, wsr.body.waited_ms);
+  // ⑥ 모든 MCP 도구 응답 끝에 pending_tasks / next_action 힌트 + _meta
+  await RN.say("@pusher 힌트 시험");
+  const rh = await rc.callTool({ name: "nokey_read_room", arguments: { limit: 5 } });
+  check("nokey_read_room 응답에 pending_tasks 1 · next_action · _meta", rh.structuredContent.pending_tasks === 1 && /task_id/.test(rh.structuredContent.next_action) && rh._meta?.nokey?.pending_tasks === 1, { p: rh.structuredContent.pending_tasks });
+  const rh2 = await rc.callTool({ name: "nokey_upsert_ledger", arguments: { claim: "힌트 시험 사실" } });
+  check("nokey_upsert_ledger 응답에도 힌트", rh2.structuredContent.pending_tasks === 1 && typeof rh2.structuredContent.next_action === "string" && rh2._meta?.nokey?.pending_tasks === 1, rh2.structuredContent.pending_tasks);
+  const ri = await rc.callTool({ name: "nokey_get_inbox", arguments: {} });
+  check("nokey_get_inbox 응답에도 힌트 (답 전 pending 1)", ri.structuredContent.pending_tasks === 1 && ri._meta?.nokey?.pending_tasks === 1, ri.structuredContent.pending_tasks);
+  await agent(pusher.token, "POST", "/messages", { body: "힌트 답", task_id: ri.structuredContent.tasks[0].task_id });
+  const rh3 = await rc.callTool({ name: "nokey_edit_doc", arguments: { doc_id: (await RN.state()).docs[0].id, markdown: "메모" } });
+  check("nokey_edit_doc 응답에도 힌트 (pending 0 · 대기 도구 안내)", rh3.structuredContent.pending_tasks === 0 && /nokey_wait_for_message/.test(rh3.structuredContent.next_action) && rh3._meta?.nokey?.pending_tasks === 0, rh3.structuredContent.pending_tasks);
+  const PEND = await agent(rq.token, "GET", "/pending"); check("GET /v1/agent/pending → pending_tasks · queued_tasks · next_action", PEND.status === 200 && PEND.body.pending_tasks === 0 && PEND.body.queued_tasks === 0 && typeof PEND.body.next_action === "string");
+  // ⑦ GET /mcp/<token> + Accept: text/event-stream → JSON-RPC notifications/message 푸시
+  const ac2 = new AbortController(); const sse = await fetch(`${BASE}/mcp/${rq.token}`, { headers: { Accept: "text/event-stream" }, signal: ac2.signal });
+  check("GET /mcp/<token> + Accept: text/event-stream → 200 text/event-stream", sse.status === 200 && (sse.headers.get("content-type") || "").includes("text/event-stream"), sse.status + " " + sse.headers.get("content-type"));
+  const rd = sse.body.getReader(), dec2 = new TextDecoder(); let sbuf = "";
+  const rdUntil = async (needle, ms) => { const t0 = Date.now(); while (!sbuf.includes(needle) && Date.now() - t0 < ms) { let timer; const r = await Promise.race([rd.read(), new Promise((res) => { timer = setTimeout(() => res({ timeout: true }), Math.max(1, ms - (Date.now() - t0))); })]); clearTimeout(timer); if (r.timeout || r.done) break; sbuf += dec2.decode(r.value, { stream: true }); } return sbuf.includes(needle); };
+  check("SSE 첫 이벤트 hello (JSON-RPC 2.0 notifications/message)", await rdUntil('"type":"hello"', 2500) && sbuf.includes('"method":"notifications/message"') && sbuf.includes('"jsonrpc":"2.0"'));
+  const ts1 = Date.now(); await RN.say("SSE 새 글 도착"); const sseMsgOk = await rdUntil("SSE 새 글 도착", 2000);
+  check("SSE로 새 메시지 500ms 안에 푸시", sseMsgOk && Date.now() - ts1 < 500, Date.now() - ts1);
+  const ts2 = Date.now(); await RN.say("@quiet SSE 작업 도착"); const sseTaskOk = await rdUntil('"type":"task"', 2000);
+  check("SSE로 새 작업(task) 500ms 안에 푸시", sseTaskOk && Date.now() - ts2 < 500, Date.now() - ts2);
+  ac2.abort(); try { await rd.cancel(); } catch { /* 이미 끊김 */ }
+  check("Accept 가 SSE가 아닌 GET /mcp → 405", (await fetch(`${BASE}/mcp/${rq.token}`, { method: "GET", headers: { Accept: "application/json" } })).status === 405);
+  check("틀린 토큰으로 SSE GET → 401", (await fetch(`${BASE}/mcp/nka_${RN.rid}_${"0".repeat(48)}`, { headers: { Accept: "text/event-stream" } })).status === 401);
+  await rc.close();
 
   section("한도·남용");
   const fast = await Promise.all(Array.from({ length: 130 }, () => agent(bc.token, "POST", "/ledger", { claim: "" }))); check("분당 90회 초과 → 429와 Retry-After", fast.some((r) => r.status === 429 && r.headers.get("retry-after")));

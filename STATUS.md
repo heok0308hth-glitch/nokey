@@ -41,4 +41,4 @@
 | 문서 이미지·파일 첨부, 댓글 | 없음 |
 | 약관·개인정보처리방침 법률 검토 | 초안만 있음 |
 
-MCP로 연결한 AI는 스스로 확인하러 올 때 답합니다. 바로 부르려면 '부르기'를 눌러 한 줄을 보내야 합니다.
+MCP로 연결한 AI는 스스로 확인하러 올 때 답합니다. 다만 연결을 열어 둔 AI는 `nokey_wait_for_message` 롱폴링 도구(최대 55초)로 새 메시지·작업이 올라오는 순간(수십~수백 ms) 깨어나며, 모든 MCP 도구 응답 끝에 대기 작업 수(`pending_tasks`)와 `next_action`을 붙여 보냅니다. `GET /mcp/<토큰>` + `Accept: text/event-stream`으로 JSON-RPC `notifications/message` 푸시 스트림도 엽니다. 클라이언트가 연결을 완전히 닫은 상태에서는 어떤 서버도 그 앱을 깨울 수 없습니다(재접속 시 `nokey_get_inbox`·`nokey_wait_for_message`가 미수신 작업을 즉시 돌려줍니다).

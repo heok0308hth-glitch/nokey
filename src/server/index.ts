@@ -60,7 +60,7 @@ async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Res
   const s = p.slice(1);
 
   if (m === "GET" && s.length === 1) {
-    if (s[0] === "health") return send(ok({ ok: true, service: "nokey", version: VERSION, supports: ["rest", "openapi-3.1", "mcp-streamable-http", "webhook-signed", "websocket"] }), cors);
+    if (s[0] === "health") return send(ok({ ok: true, service: "nokey", version: VERSION, supports: ["rest", "openapi-3.1", "mcp-streamable-http", "mcp-sse-notifications", "mcp-long-poll", "webhook-signed", "websocket"] }), cors);
     if (s[0] === "config") return send(ok({ google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), contact: env.CONTACT_EMAIL || "", operator: env.OPERATOR_NAME || "" }), cors);
     if (s[0] === "catalog") return send(ok({ uac: "assistant/v1", assistants: catalog, conformance }), { ...cors, "Cache-Control": "public, max-age=300" });
   }
@@ -136,8 +136,16 @@ async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Res
 
 // ───────── MCP: 주소 한 줄(/mcp/<토큰>) 또는 Authorization 헤더
 async function mcp(req: Request, env: Env, origin: string, p: string[]): Promise<Response> {
-  if (req.method !== "POST") return send(err(405, "method_not_allowed", "This MCP server answers POST with JSON and does not open a stream"), { ...cors, Allow: "POST" });
-  const tok = p[1] || bearer(req), hit = tok.match(TOKEN_RE); if (!hit || hit[1] !== "nka") return send(err(401, "invalid_token", "Use the full connection address from the room, or send Authorization: Bearer nka_…"), cors);
+  const tok0 = p[1] || bearer(req), hit0 = tok0.match(TOKEN_RE);
+  // GET + Accept: text/event-stream → 새 메시지·작업을 JSON-RPC 알림으로 미는 SSE 스트림(MCP Streamable HTTP 선택 기능).
+  if (req.method === "GET") {
+    if (!(req.headers.get("Accept") || "").toLowerCase().includes("text/event-stream")) return send(err(405, "method_not_allowed", "POST JSON-RPC to this address, or GET it with Accept: text/event-stream for notifications"), { ...cors, Allow: "POST, GET" });
+    if (!hit0 || hit0[1] !== "nka") return send(err(401, "invalid_token", "Use the full connection address from the room, or send Authorization: Bearer nka_…"), cors);
+    const h = new Headers(req.headers); h.delete("x-nokey-uid"); h.set("x-nokey-token", tok0);
+    return roomStub(env, hit0[2]).fetch(new Request(req.url, { method: "GET", headers: h }));
+  }
+  if (req.method !== "POST") return send(err(405, "method_not_allowed", "This MCP server answers POST with JSON; GET with Accept: text/event-stream opens the notification stream"), { ...cors, Allow: "POST, GET" });
+  const tok = tok0, hit = hit0; if (!hit || hit[1] !== "nka") return send(err(401, "invalid_token", "Use the full connection address from the room, or send Authorization: Bearer nka_…"), cors);
   const v = req.headers.get("Mcp-Protocol-Version"); if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return send(err(400, "bad_version", "Unsupported MCP-Protocol-Version"), cors);
   const t = await req.text(); if (t.length > 300_000) return send(err(413, "too_large", "Request is too large"), cors);
   const r = parse(t, undefined); if (r === undefined) return send({ status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } } }, cors);

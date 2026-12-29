@@ -45,6 +45,9 @@ export class Room extends DurableObject<Env> {
   private rate = new Map<string, { n: number; t: number }>();
   private armed = 0;
   private made = false;
+  // 실시간 대기(롱폴링)와 SSE 알림 스트림. 메모리에만 있다가 DO가 내려가면 함께 사라진다(클라이언트가 다시 연결).
+  private waiters: { agent: string; finish: (why: "woken" | "timeout" | "superseded") => void }[] = [];
+  private streams: { agent: string; push: (data: any) => void; close: () => void }[] = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -162,6 +165,8 @@ export class Room extends DurableObject<Env> {
   }
   private async destroy() {
     const uids = this.q("select uid from members").map((m) => m.uid), rid = this.get("id");
+    for (const w of [...this.waiters]) { const i = this.waiters.indexOf(w); if (i >= 0) this.waiters.splice(i, 1); w.finish("superseded"); }
+    for (const st of [...this.streams]) { const i = this.streams.indexOf(st); if (i >= 0) this.streams.splice(i, 1); try { st.close(); } catch { /* 이미 닫힘 */ } }
     for (const ws of this.ctx.getWebSockets()) ws.close(4004, "room deleted");
     await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll();
     this.docs.clear(); this.dirty.clear(); this.made = false;
@@ -338,6 +343,7 @@ export class Room extends DurableObject<Env> {
       gid, this.freeHandle(want), str(b.name, 40) || want, str(b.role, 80), ["ask", "balanced", "free"].includes(b.freedom) ? b.freedom : "balanced", via, str(b.manifest_id, 40), str(b.provider, 40) || "custom",
       ["read", "suggest", "write"].includes(b.docs) ? b.docs : "suggest", via === "manual" || via === "webhook" ? "ready" : "invited", n.p + 1, n.l + 1, hook, secret, now);
     const g = this.one("select * from agents where id=?", gid)!;
+    this.set("seen:" + gid, this.maxSeq());
     this.audit(p.handle, "agent.add", g.handle); this.emitAgent(gid);
     return ok({ agent: this.agentPub(g), connect: via === "manual" ? null : await this.issue(g, origin) }, 201);
   }
@@ -405,6 +411,9 @@ export class Room extends DurableObject<Env> {
     if (task && !late) this.setTask(task.id, "done", { reply_id: row.id });
     if (ai && p.row.status === "error") { this.q("update agents set status='ready', last_error=null where id=?", p.id); this.emitAgent(p.id); }
     this.fanout(row, p);
+    // 새 글을 기다리는 대기자와 SSE 스트림을 그 자리에서 깨운다(이 구간에는 await가 없다).
+    this.wakeWaiters({ exceptAgent: ai ? p.id : undefined });
+    this.notifyStreams({ exceptAgent: ai ? p.id : undefined }, { type: "message", seq: row.seq, message: this.msgPub(row) });
     return ok({ message: this.msgPub(row) }, 201);
   }
   private notice(reason: string, handle: string) { this.emit("notice", { reason, handle, at: Date.now() }); }
@@ -424,11 +433,13 @@ export class Room extends DurableObject<Env> {
       const next = this.nextFor(a); if (next) return this.handoff(this.one("select * from tasks where id=?", tid)!, next, { reason: a.last_error, retry_at: a.retry_at });
     }
     this.dispatch(tid);
-    return this.one("select * from tasks where id=?", tid)!;
+    const task = this.one("select * from tasks where id=?", tid)!;
+    this.wakeWaiters({ agent: a.id }); this.notifyStreams({ agent: a.id }, { type: "task", task: this.taskPub(task) });
+    return task;
   }
   private setTask(tid: string, status: string, extra: { reply_id?: string; error?: string | null; due?: number | null } = {}) {
     const t = this.one("update tasks set status=?, updated=?, reply_id=coalesce(?,reply_id), error=?, due=? where id=? returning *", status, Date.now(), extra.reply_id ?? null, extra.error ?? null, extra.due ?? null, tid);
-    if (t) this.emit("task", this.taskPub(t));
+    if (t) { this.emit("task", this.taskPub(t)); if (status === "queued") { this.wakeWaiters({ agent: t.agent_id }); this.notifyStreams({ agent: t.agent_id }, { type: "task", task: this.taskPub(t) }); } }
   }
   private dispatch(tid: string) {
     const t = this.one("select * from tasks where id=?", tid)!, a = this.one("select * from agents where id=?", t.agent_id); if (!a) return;
@@ -532,6 +543,116 @@ export class Room extends DurableObject<Env> {
     return this.post({ k: "agent", id: a.id, handle: a.handle, name: a.name, role: "agent", row: a }, { ...r, task_id: t.id, carried_by: by });
   }
 
+  // ───────── 실시간 대기(롱폴링)와 SSE 푸시 (외부 API 키 0: 이미 열린 MCP 연결로만 전달)
+  private maxSeq(): number { return this.one("select max(seq) s from messages")?.s || 0; }
+  private seenOf(agentId: string): number { const v = this.get("seen:" + agentId); return typeof v === "number" ? v : this.maxSeq(); }
+  private markSeen(agentId: string) { const s = this.maxSeq(); if (s !== this.get("seen:" + agentId)) this.set("seen:" + agentId, s); }
+  private pendingInfo(agentId: string) {
+    const rows = this.q("select status, count(*) n from tasks where agent_id=? and status in ('queued','delivered','blocked') group by status", agentId);
+    const n = (s: string) => rows.find((r) => r.status === s)?.n || 0, pending_tasks = n("queued") + n("delivered") + n("blocked");
+    const next_action = pending_tasks > 0
+      ? `You have ${pending_tasks} task(s) waiting for you. Answer each with nokey_post_message and its task_id, then call nokey_wait_for_message again to wait for the next message.`
+      : "No tasks are waiting. Call nokey_wait_for_message (timeout_seconds up to 55) to be woken the moment a new message or task is posted in this room.";
+    return { pending_tasks, queued_tasks: n("queued"), blocked_tasks: n("blocked"), next_action };
+  }
+  private mentionsMe(p: P, m: Row): boolean {
+    const known = new Set([...this.q("select handle from agents").map((a) => a.handle as string), ...this.q("select handle from members").map((x) => x.handle as string), "all"]);
+    const said = new Set(mentions(String(m.body || "")).map((x) => resolveMention(x, known)).filter(Boolean) as string[]);
+    return said.has(p.handle) || (said.has("all") && m.who === "human");
+  }
+  // 내가 마지막으로 읽은 곳(seen) 뒤에 다른 사람이 남긴 글. @all은 사람이 쓴 것만 멘션이다.
+  private unreadFor(p: P): Row[] {
+    return this.q("select * from messages where seq>? and author<>? and who<>'system' order by seq limit 50", this.seenOf(p.id), p.id);
+  }
+  private waitingNow(p: P): boolean {
+    return !!this.one("select 1 from tasks where agent_id=? and status='queued' limit 1", p.id) || this.unreadFor(p).some((m) => this.mentionsMe(p, m));
+  }
+  private wakeWaiters(f: { agent?: string; exceptAgent?: string } = {}) {
+    if (!this.waiters.length) return;
+    for (const w of [...this.waiters]) {
+      if (f.agent && w.agent !== f.agent) continue;
+      if (f.exceptAgent && w.agent === f.exceptAgent) continue;
+      w.finish("woken");
+    }
+  }
+  private notifyStreams(f: { agent?: string; exceptAgent?: string } = {}, data: any = null) {
+    if (!this.streams.length) return;
+    for (const s of [...this.streams]) {
+      if (f.agent && s.agent !== f.agent) continue;
+      if (f.exceptAgent && s.agent === f.exceptAgent) continue;
+      try { s.push(data); } catch { /* 끊긴 스트림은 그쪽에서 정리한다 */ }
+    }
+  }
+  private awaitMessage(agent: string, ms: number): Promise<"woken" | "timeout" | "superseded"> {
+    return new Promise((resolve) => {
+      let timer: any = null, done = false, entry: { agent: string; finish: (why: "woken" | "timeout" | "superseded") => void };
+      const finish = (why: "woken" | "timeout" | "superseded") => {
+        if (done) return; done = true; if (timer) clearTimeout(timer);
+        const i = this.waiters.indexOf(entry); if (i >= 0) this.waiters.splice(i, 1);
+        resolve(why);
+      };
+      // 같은 에이전트의 예전 대기는 새 대기에 자리를 내준다(끊긴 연결이 새 메시지를 가로채지 않게).
+      for (const w of [...this.waiters]) if (w.agent === agent) w.finish("superseded");
+      if (this.waiters.length >= 64) { resolve("timeout"); return; }
+      timer = setTimeout(() => finish("timeout"), ms);
+      entry = { agent, finish }; this.waiters.push(entry);
+    });
+  }
+  private async waitForMessage(p: P, seconds: number): Promise<Res> {
+    const t0 = Date.now();
+    if (this.waitingNow(p) || seconds <= 0) return ok(this.waitPayload(p, t0, false));
+    const why = await this.awaitMessage(p.id, seconds * 1000);
+    if (why === "superseded") return ok({ status: "idle", queued: 0, pending_tasks: this.pendingInfo(p.id).pending_tasks, waited_ms: Date.now() - t0, superseded: true, next_action: "This wait was replaced by a newer nokey_wait_for_message call." });
+    return ok(this.waitPayload(p, t0, why === "woken"));
+  }
+  private waitPayload(p: P, t0: number, woken: boolean) {
+    const queued = this.q("select * from tasks where agent_id=? and status='queued' order by created limit 20", p.id);
+    const items = queued.map((t) => { this.setTask(t.id, "delivered", { due: Date.now() + 30 * 6e4 }); const { prompt: _p, ...i } = this.item(p.row, t); return { ...i, status: "delivered" }; });
+    const msgs = this.unreadFor(p);
+    this.markSeen(p.id);
+    const info = this.pendingInfo(p.id), active = items.length > 0 || msgs.length > 0;
+    const next_action = items.length > 0
+      ? `Answer task ${items.map((i) => i.task_id).join(", ")} with nokey_post_message (set task_id), then call nokey_wait_for_message again to keep waiting.`
+      : msgs.length > 0
+        ? "Read the new message(s). If one asks something of you, answer with nokey_post_message, then call nokey_wait_for_message again to keep waiting."
+        : "Nothing new yet. Call nokey_wait_for_message again to keep waiting.";
+    return {
+      status: active ? "message" : "idle", queued: queued.length, pending_tasks: info.pending_tasks, waited_ms: Date.now() - t0, woken, you: "@" + p.handle,
+      room: { id: this.get("id"), title: this.get("title") }, tasks: items, messages: msgs.map(this.msgPub),
+      documents: this.q("select * from docs where archived=0 order by updated desc limit 20").map(this.docPub), next_action,
+    };
+  }
+  // GET /mcp/<token> + Accept: text/event-stream. 새 메시지·작업을 JSON-RPC notifications/message로 즉시 민다.
+  private sseResponse(p: P): Response {
+    const enc = new TextEncoder();
+    let closed = false, keep: any = null, life: any = null, entry: any = null;
+    const stream = new ReadableStream({
+      start: (ctrl) => {
+        const drop = () => {
+          if (closed) return; closed = true; if (keep) clearInterval(keep); if (life) clearTimeout(life);
+          const i = entry ? this.streams.indexOf(entry) : -1; if (i >= 0) this.streams.splice(i, 1);
+          try { ctrl.close(); } catch { /* 이미 닫힘 */ }
+        };
+        const send = (s: string) => { if (closed) return; try { ctrl.enqueue(enc.encode(s)); } catch { drop(); } };
+        const ev = (data: any) => send(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/message", params: { level: "info", logger: "nokey", data } })}\n\n`);
+        entry = {
+          agent: p.id,
+          push: (data: any) => { if (closed) return; const info = this.pendingInfo(p.id); ev({ ...(data || {}), pending_tasks: info.pending_tasks, next_action: info.next_action }); },
+          close: () => { ev({ type: "stream_end", message: "Reconnect with GET /mcp/<token> and Accept: text/event-stream." }); drop(); },
+        };
+        if (this.streams.length >= 64) { ev({ type: "error", message: "too_many_streams" }); drop(); return; }
+        this.streams.push(entry);
+        send(": nokey stream open\n\n");
+        const info = this.pendingInfo(p.id);
+        ev({ type: "hello", room: { id: this.get("id"), title: this.get("title") }, you: "@" + p.handle, queued: info.queued_tasks, pending_tasks: info.pending_tasks, next_action: info.next_action });
+        keep = setInterval(() => send(`: keepalive ${Date.now()}\n\n`), 15000);
+        life = setTimeout(() => entry.close(), 15 * 6e4);
+      },
+      cancel: () => { closed = true; if (keep) clearInterval(keep); if (life) clearTimeout(life); const i = entry ? this.streams.indexOf(entry) : -1; if (i >= 0) this.streams.splice(i, 1); },
+    });
+    return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no", "Access-Control-Allow-Origin": "*" } });
+  }
+
   // ───────── 사람 승인
   private ask(kind: string, by: string, data: any) {
     if (kind === "handoff" && this.q("select data from approvals where kind='handoff' and status='pending'").some((a) => json(a.data, {}).task_id === data.task_id)) return null;
@@ -629,9 +750,12 @@ export class Room extends DurableObject<Env> {
     if (a === "inbox" && m === "GET") {
       const all = c.query.status === "all", rows = this.q(all ? "select * from tasks where agent_id=? order by created desc limit 50" : "select * from tasks where agent_id=? and status in ('queued','delivered') order by created limit 20", p.id);
       const items = rows.map((t) => { if (t.status === "queued") this.setTask(t.id, "delivered", { due: Date.now() + 30 * 6e4 }); const { prompt: _p, ...i } = this.item(p.row, t); return { ...i, status: t.status === "queued" ? "delivered" : t.status }; });
+      this.markSeen(p.id);
       return ok({ count: items.length, tasks: items, context: this.context(p.row), how_to_reply: "Post a message with task_id set to the task you are answering." });
     }
-    if (a === "room" && m === "GET") return ok({ ...this.context(p.row), recent: this.transcript(int(c.query.limit, 1, 100, 40), MAX_BODY), ledger: this.q("select id,claim,source,note,status from ledger order by updated desc limit 200") });
+    if (a === "wait" && m === "GET") return this.waitForMessage(p, int(c.query.timeout_seconds, 0, 55, 25));
+    if (a === "pending" && m === "GET") return ok(this.pendingInfo(p.id));
+    if (a === "room" && m === "GET") { this.markSeen(p.id); return ok({ ...this.context(p.row), recent: this.transcript(int(c.query.limit, 1, 100, 40), MAX_BODY), ledger: this.q("select id,claim,source,note,status from ledger order by updated desc limit 200") }); }
     if (a === "messages" && m === "POST") {
       const l = body.kind === undefined || body.kind === "message" ? detectLimit(String(body.body || ""), Date.now()) : null;
       if (l && l.confidence >= LIMIT_CONFIDENCE) return this.limited(p.row, l, p.handle);
@@ -661,6 +785,7 @@ export class Room extends DurableObject<Env> {
     const uid = req.headers.get("x-nokey-uid") || undefined, token = req.headers.get("x-nokey-token") || undefined;
     if (!this.get("id")) return new Response("Not found", { status: 404 });
     const p = await this.who(token ? { token } : { uid }); if (!p) return new Response("Unauthorized", { status: 401 });
+    if (req.method === "GET" && p.k === "agent" && (req.headers.get("Accept") || "").toLowerCase().includes("text/event-stream")) return this.sseResponse(p);
     const pair = new WebSocketPair(), ws = pair[1];
     if (p.k === "agent") {
       for (const old of this.ctx.getWebSockets("agent:" + p.id)) old.close(4001, "replaced");

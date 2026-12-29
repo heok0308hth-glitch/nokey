@@ -14,6 +14,8 @@ export function openapi(origin: string, scope: "agent" | "all") {
 
   const agent: any = {
     "/v1/agent/inbox": { get: op("getInbox", "Tasks given to you, with the room goal, rules and recent messages. Start here", { parameters: [Q("status", { type: "string", enum: ["open", "all"] })] }) },
+    "/v1/agent/wait": { get: op("waitForMessage", "Long-poll: returns at once if a task is already queued, otherwise the moment a new message or task arrives; on timeout returns {status:'idle', queued:0}", { parameters: [Q("timeout_seconds", { type: "number", minimum: 0, maximum: 55 }, "Seconds to wait (default 25, max 55)")] }) },
+    "/v1/agent/pending": { get: op("pendingTasks", "How many tasks are waiting for you and what to do next (pending_tasks, next_action)") },
     "/v1/agent/room": { get: op("readRoom", "Read the room conversation, participants and fact ledger", { parameters: [Q("limit", { type: "integer", minimum: 1, maximum: 100 })] }) },
     "/v1/agent/messages": { post: op("postMessage", "Reply to a task or post to the room", { parameters: [idem], requestBody: body(ref("AgentMessage")) }, { "201": "Posted", "200": "Replayed, or the text was a usage-limit notice and the task was handed over" }) },
     "/v1/agent/docs/{doc}": { get: op("readDoc", "Read a shared document", { parameters: P("doc") }) },
