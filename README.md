@@ -46,7 +46,7 @@ src/server/room.ts      방 1개 = Durable Object 1개 = 전용 SQLite 1개. 메
 src/server/user.ts      사람 1명의 세션과 방 목록, 월간 인계 집계(usage), Pro 출시 알림 신청(pro_waitlist), IP 제한
 src/server/index.ts     주소 연결, 로그인, 출처 검사
 src/server/mcp.ts       MCP 도구 8개 (nokey_wait_for_message 롱폴링 대기 포함) + events/* 메서드 · 2026-07-28 server/discover
-src/server/events.ts    SEP-3415 MCP Events 확장 (io.modelcontextprotocol/events · events/list · events/poll · events/stream)
+src/server/events.ts    SEP-3415 MCP Events 확장 (io.modelcontextprotocol/events · events/list · poll · stream · webhook subscribe/unsubscribe · Standard Webhooks)
 src/server/openapi.ts   API 문서 (/openapi.json, 전체는 ?scope=all)
 src/server/catalog.json 어시스턴트 24종의 연결 방법. 새 AI는 여기에만 추가
 src/shared/             서버와 화면이 같이 쓰는 규칙(UAC), 문서 모델, 주소 검사
@@ -66,9 +66,11 @@ extension/              브라우저 도우미 (chrome://extensions에서 압축
 | `nokey.message.created` | 방에 새 글이 올라올 때 | `exclude_self` (boolean, 기본 true: 내 토큰이 쓴 글 제외) | `message_id`(=eventId) · `seq` · `from`(@handle) · `kind` · `preview`(≤200자 미리보기) · `created_at` |
 | `nokey.task.queued` | 내 토큰 앞으로 queued 작업(멘션·인계·답글)이 생길 때 | 없음 | `task_id`(=eventId) · `message_id` · `seq` · `from` · `kind` · `preview` · `created_at` |
 
-- 전달 모드: `events/poll`(상태 없는 커서 증분: `{ resultType, events, cursor, truncated, hasMore, nextPollMs }`, `cursor: null` 은 지금부터) · `events/stream`(Streamable HTTP POST → `text/event-stream`: `notifications/events/active` → `notifications/events/event` · `heartbeatMs` 마다 `notifications/events/heartbeat` · 최대 15분 수명 뒤 `resultType: "complete"` 로 닫힘 · 접근 회수 시 `notifications/events/terminated`). webhook(`events/subscribe`)은 제공하지 않습니다(`-32026 Unsupported`).
+- 전달 모드: `events/poll`(상태 없는 커서 증분: `{ resultType, events, cursor, truncated, hasMore, nextPollMs }`, `cursor: null` 은 지금부터) · `events/stream`(Streamable HTTP POST → `text/event-stream`: `notifications/events/active` → `notifications/events/event` · `heartbeatMs` 마다 `notifications/events/heartbeat` · 최대 15분 수명 뒤 `resultType: "complete"` 로 닫힘 · 접근 회수 시 `notifications/events/terminated`) · **`events/subscribe` webhook**(아래).
+- **webhook 전달 (`events/subscribe` · `events/unsubscribe`)**: 클라이언트가 `delivery: { mode: "webhook", url, secret }` 로 콜백 URL 과 **Standard Webhooks 시크릿**(`whsec_` + base64 24~64바이트, 클라이언트가 만들어 보냄 — 서버는 만들지 않음)을 넘기면, 서버가 이벤트마다 `POST` 로 `EventOccurrence { eventId, name, timestamp, data, cursor }` 를 보냅니다. 구독 키는 `(에이전트, url, name, arguments)` 이고 응답 `id`(`sub_…`)는 그 키의 SHA-256 앞 16자리로 갱신·재시작에도 같습니다. 응답은 `{ resultType:"complete", id, refreshBefore, cursor, truncated, deliveryStatus? }`, 갱신(subscribe 재호출)은 TTL 재부여·비밀 교체·중지 복구를 합니다. TTL 은 `ttlMs` 제안을 1분~24시간으로 clamp(기본 1h, `null` 은 무만료 대신 24h), 만료되면 정리됩니다. 엔드포인트 확인(anti-flooding)으로 `{"type":"verification","challenge":"…"}` 봉투를 보내 2xx 본문에 같은 challenge 를 에코해야 활성화합니다. 발송 헤더는 `webhook-id`(msg_…, 재시도 동안 같음) · `webhook-timestamp`(초) · `webhook-signature: v1,<HMAC-SHA256(decoded secret, "id.timestamp.body") base64>` (비밀 회전 유예 동안 옛·새 비밀로 함께 서명) · `X-MCP-Subscription-Id`. 응답은 최대 5초, 리디렉션 미추적(`manual`), 응답 본문은 읽지 않음. 실패 시 1·5·30·120·300초 백오프로 최대 6회 시도, `410 Gone`/`413` 은 그 전달만 포기(구독 유지), 연속 5회 실패 시 `deliveryStatus.active:false`(suspended) 이고 다음 subscribe 갱신이 재개합니다. 에이전트 삭제·토큰 회수·비활성화 시 서명된 `{"type":"terminated", error:{code:-32024, message:"Forbidden", data:{reason}}}` 봉투를 보내고 구독을 지웁니다. 구독은 에이전트당 20개·방당 100개 제한(`-32025 ResourceExhausted`), `events/unsubscribe { name, arguments?, delivery:{url} }` 는 본인 구독만 지웁니다(없으면 `-32023 {kind:"subscription"}`).
+- **webhook 보안 경계**: 콜백 URL 은 `https://` 만(로컬 시험 `DEV_LOCAL=1` 에서만 127.0.0.1/localhost HTTP 허용). IP 리터럴·호스트 이름으로 사설·루프백·링크로컬·CGNAT·ULA·멀티캐스트·문서·NAT64 대역을 차단하고, 운영 환경에서는 구독 시와 전달 직전마다 DNS(DoH) 해석 결과도 검사합니다(Cloudflare Workers 는 해석된 IP 로 직접 연결 고정은 못 하므로 정적 검사 + 전달 시점 DoH 재검사 + 리디렉션 미추적 + 응답 본문 미보관으로 막습니다). 시크릿은 구독 테이블에만 있고 어떤 응답·로그·감사 기록에도 싣지 않습니다.
 - 2026-07-28 요청은 `MCP-Protocol-Version` · `Mcp-Method` · (name 이 있는 메서드는) `Mcp-Name` 헤더가 본문과 같아야 합니다(다르면 400 `-32020 HeaderMismatch`). 2025-11-25 `initialize` 연결은 그대로 동작합니다.
-- REST 로도 같은 계산을 엽니다: `POST /v1/agent/events/poll` (Bearer 토큰).
+- REST 로도 같은 계산을 엽니다: `POST /v1/agent/events/poll` · `events/subscribe` · `events/unsubscribe` (Bearer 토큰).
 - **Claude Code 설정**: v2.1.345 이상 · claude.ai 로그인(Pro·Max·Ultra) · 로컬 대화형 세션 · 서버가 프로토콜 `2026-07-28` 이어야 하며 `CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude` 로 시작한 뒤 "구독할 수 있는 MCP 이벤트가 뭐야?"라고 묻습니다. claude.ai 커스텀 커넥터는 아직 MCP Events 를 구독하지 않습니다(anthropics/claude-code#116736, 2026-12-27 기준 open).
 
 ## 검사

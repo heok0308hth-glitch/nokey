@@ -5,9 +5,13 @@ import { DurableObject } from "cloudflare:workers";
 import * as Y from "yjs";
 import { KINDS, LIMIT_CONFIDENCE, MAX_BODY, RULES, cleanRefs, detectLimit, estimateTokens, normalizeLimit, parseReply, type Limit, type Transport } from "../shared/uac";
 import { applyOps, fromLegacy, fromMarkdown, insert, readBlocks, root, toMarkdown, type Block, type Op } from "../shared/blocks";
-import { HANDLE_RE, mentions, resolveMention, safeOutbound, safeUrl, toHandle } from "../shared/safe";
+import { HANDLE_RE, isBlockedIp, mentions, resolveMention, safeOutbound, safeUrl, toHandle } from "../shared/safe";
 import { b64, err, hmac, id, int, json, ok, periodOf, rand, sha, str, type Env, type Res, type Row } from "./util";
-import { EV_MESSAGE, EV_TASK, E, K_SUB, POLL_ACTIVE_MS, POLL_IDLE_MS, STREAM_HEARTBEAT_DEFAULT_MS, STREAM_HEARTBEAT_MAX_MS, STREAM_HEARTBEAT_MIN_MS, STREAM_MAX, STREAM_MAX_MS, REPLAY_MAX, checkArgs, decodeCursor, encodeCursor, messageOccurrence, taskOccurrence, rpcError, type RpcError } from "./events";
+import {
+  EV_MESSAGE, EV_TASK, E, K_SUB, POLL_ACTIVE_MS, POLL_IDLE_MS, STREAM_HEARTBEAT_DEFAULT_MS, STREAM_HEARTBEAT_MAX_MS, STREAM_HEARTBEAT_MIN_MS, STREAM_MAX, STREAM_MAX_MS, REPLAY_MAX,
+  HOOK_BACKOFF_S, HOOK_SECRET_GRACE_MS, HOOK_SUSPEND_AFTER, HOOK_TIMEOUT_MS, HOOK_VERIFY_BODY_MAX, SUB_MAX_PER_AGENT, SUB_MAX_PER_ROOM, SUB_PENDING_MAX, SUB_TTL_DEFAULT_MS, SUB_TTL_MAX_MS, SUB_TTL_MIN_MS,
+  canonicalJson, checkArgs, controlBody, decodeCursor, encodeCursor, messageOccurrence, safeEqual, taskOccurrence, rpcError, validWebhookSecret, webhookSign, type RpcError,
+} from "./events";
 
 type P = { k: "user" | "agent"; id: string; handle: string; name: string; role: string; row: Row };
 export type Call = { auth: { uid?: string; token?: string }; method: string; path: string[]; query: Record<string, string>; body: any; idem?: string; origin: string };
@@ -37,7 +41,20 @@ create table if not exists ledger(id text primary key, claim text, source text, 
 create table if not exists approvals(id text primary key, kind text, by text, data text, status text, decided_by text, created integer, decided integer);
 create table if not exists outbox(id text primary key, agent_id text, task_id text, attempts integer, next_at integer, status text, last_error text, created integer);
 create table if not exists audit(n integer primary key autoincrement, actor text, action text, target text, at integer);
+create table if not exists event_subscriptions(id text primary key, agent_id text, event_name text, args_json text, url text, secret text, prev_secret text, prev_until integer, ttl_ms integer, expires_at integer, failures integer default 0, active integer default 1, state text default 'active', gap integer default 0, created_at integer, updated_at integer, last_delivery_at integer, last_attempt_at integer, last_error text, last_status text, failed_since integer);
+create index if not exists event_subs_agent on event_subscriptions(agent_id);
+create table if not exists hook_deliveries(id text primary key, sub_id text, agent_id text, url text, secret text, prev_secret text, prev_until integer, webhook_id text, kind text, payload text, event_seq integer, attempts integer default 0, next_at integer, status text default 'pending', last_error text, created integer, updated integer);
+create index if not exists hook_deliveries_due on hook_deliveries(status, next_at);
+create index if not exists hook_deliveries_sub on hook_deliveries(sub_id, status);
 `;
+
+// webhook 전달 실패를 명세의 lastError 범주로 바꾼다(원문 응답·헤더는 싣지 않는다).
+function hookErrorCategory(e: any): string {
+  if (e?.name === "TimeoutError" || e?.name === "AbortError") return "timeout";
+  const m = String(e?.message || "").toLowerCase();
+  if (m.includes("tls") || m.includes("ssl") || m.includes("certificate") || m.includes("handshake")) return "tls_error";
+  return "connection_refused";
+}
 
 export class Room extends DurableObject<Env> {
   private sql: SqlStorage;
@@ -51,6 +68,9 @@ export class Room extends DurableObject<Env> {
   private streams: { agent: string; push: (data: any) => void; close: () => void }[] = [];
   // SEP-3415 events/stream (push) 구독. 메모리에만 있고 클라이언트가 끊으면 사라진다.
   private evStreams: { agent: string; handle: string; name: string; excludeSelf: boolean; push: (seq: number, type: string, data: any) => void; end: (error: RpcError) => void }[] = [];
+  // SEP-3415 webhook 전달: 동시에 한 번만 돌리는 발송 루프와, (에이전트, URL) 별 검증 완료 캐시(DO 메모리 · 재시작하면 다시 검증).
+  private pumping = false;
+  private verified = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -73,6 +93,7 @@ export class Room extends DurableObject<Env> {
     if (e.seq % 200 === 0) this.q("delete from events where seq < ?", e.seq - EVENTS_KEEP);
     this.broadcast({ t: "ev", seq: e.seq, type, data });
     this.pushEventStreams(e.seq, type, data);
+    if (this.made && (type === "message" || type === "task")) this.queueWebhookEvent(e.seq, type, data);
   }
   private broadcast(o: any, except?: WebSocket) {
     const s = JSON.stringify(o);
@@ -264,10 +285,11 @@ export class Room extends DurableObject<Env> {
         this.q("delete from tokens where agent_id=?", g.id); this.q("delete from outbox where agent_id=?", g.id); this.q("delete from agents where id=?", g.id);
         for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "revoked");
         this.terminateEventStreams(g.id, "Agent removed");
+        this.terminateSubs(g.id, "Agent removed");
         this.audit(p.handle, "agent.remove", g.handle); this.emit("agent.gone", { id: g.id }); return ok({ deleted: true });
       }
       if (d === "token" && m === "POST") { this.q("delete from tokens where agent_id=?", g.id); for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "rotated"); this.terminateEventStreams(g.id, "Token rotated"); this.audit(p.handle, "agent.token", g.handle); return ok({ connect: await this.issue(g, c.origin) }); }
-      if (d === "token" && m === "DELETE") { this.q("delete from tokens where agent_id=?", g.id); for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "revoked"); this.terminateEventStreams(g.id, "Access revoked"); this.audit(p.handle, "agent.revoke", g.handle); this.q("update agents set status='invited' where id=?", g.id); this.emitAgent(g.id); return ok({ revoked: true }); }
+      if (d === "token" && m === "DELETE") { this.q("delete from tokens where agent_id=?", g.id); for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "revoked"); this.terminateEventStreams(g.id, "Access revoked"); this.terminateSubs(g.id, "Access revoked"); this.audit(p.handle, "agent.revoke", g.handle); this.q("update agents set status='invited' where id=?", g.id); this.emitAgent(g.id); return ok({ revoked: true }); }
       if (d === "limit" && m === "POST") return await this.limited(g, normalizeLimit({ ...body, confidence: 1 }, Date.now()), p.handle);
       if (d === "ready" && m === "POST") { this.q("update agents set status='ready', retry_at=null, last_error=null where id=?", g.id); this.emitAgent(g.id); return ok({ agent: this.agentPub(this.one("select * from agents where id=?", g.id)!) }); }
     }
@@ -361,7 +383,7 @@ export class Room extends DurableObject<Env> {
     if (["ask", "balanced", "free"].includes(b.freedom)) this.q("update agents set freedom=? where id=?", b.freedom, g.id);
     if (["read", "suggest", "write"].includes(b.docs)) this.q("update agents set docs=? where id=?", b.docs, g.id);
     if (b.enabled !== undefined) this.q("update agents set enabled=? where id=?", b.enabled ? 1 : 0, g.id);
-    if (b.enabled === false) this.terminateEventStreams(g.id, "Agent disabled");
+    if (b.enabled === false) { this.terminateEventStreams(g.id, "Agent disabled"); this.terminateSubs(g.id, "Agent disabled"); }
     if (b.move === -1 || b.move === 1) {
       const o = this.one(b.move < 0 ? "select * from agents where pos<? order by pos desc limit 1" : "select * from agents where pos>? order by pos limit 1", g.pos);
       if (o) { this.q("update agents set pos=? where id=?", o.pos, g.id); this.q("update agents set pos=? where id=?", g.pos, o.id); this.emitAgent(o.id); }
@@ -778,6 +800,290 @@ export class Room extends DurableObject<Env> {
     return new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "Connection": "keep-alive", "X-Accel-Buffering": "no", "Access-Control-Allow-Origin": "*" } });
   }
 
+  // ───────── SEP-3415 MCP Events: webhook 전달 모드 (Standard Webhooks 프로퍼일)
+  // 구독 키 = (principal=에이전트, delivery.url, name, arguments). id 는 그 키의 SHA-256 앞 16자리로 결정적이다.
+  private async subscriptionId(agentId: string, url: string, name: string, args: any): Promise<string> {
+    return "sub_" + (await sha([this.get("id") || "", agentId, url, name, canonicalJson(args)].join("\n"))).slice(0, 16);
+  }
+  // rpcError 를 REST 응답 모양으로. rpc_code 를 함께 실어 MCP 쪽이 같은 코드를 그대로 돌려주게 한다.
+  private rpcRest(e: RpcError): Res {
+    const rest: Record<number, string> = {
+      [E.InvalidParams]: "invalid_params", [E.NotFound]: "not_found", [E.Forbidden]: "forbidden", [E.ResourceExhausted]: "resource_exhausted",
+      [E.Unsupported]: "unsupported", [E.CallbackEndpointError]: "callback_error",
+    };
+    const status = e.code === E.NotFound ? 404 : e.code === E.Forbidden ? 403 : e.code === E.ResourceExhausted ? 429 : 400;
+    return { status, body: { error: { code: rest[e.code] || "error", message: e.message, rpc_code: e.code, ...(e.data !== undefined ? { details: e.data } : {}) } } };
+  }
+  private expireSubscriptions(now: number) {
+    const gone = this.q("select id from event_subscriptions where expires_at<=?", now);
+    if (!gone.length) return;
+    for (const g of gone) this.q("delete from hook_deliveries where sub_id=? and status='pending' and kind<>'terminated'", g.id);
+    this.q("delete from event_subscriptions where expires_at<=?", now);
+  }
+  // 구독 갱신을 위해 안전하게 저장할 수 있는 커서(워터마크): 대기 중인 전달의 최소 seq 바로 앞, 없으면 이벤트 머리.
+  private watermarkFor(subId: string): string {
+    const p = this.one("select min(event_seq) s from hook_deliveries where sub_id=? and status='pending'", subId);
+    const head = this.headSeq();
+    return encodeCursor(p && p.s !== null && p.s !== undefined ? Math.max(0, Number(p.s) - 1) : head);
+  }
+  private enqueueHookDelivery(o: { sub: Row; kind: string; payload: string; seq: number | null; webhookId: string }) {
+    const now = Date.now();
+    this.q("insert into hook_deliveries(id,sub_id,agent_id,url,secret,prev_secret,prev_until,webhook_id,kind,payload,event_seq,attempts,next_at,status,created,updated) values(?,?,?,?,?,?,?,?,?,?,?,0,?,'pending',?,?)",
+      id("h_"), o.sub.id, o.sub.agent_id, o.sub.url, o.sub.secret, o.sub.prev_secret || null, o.sub.prev_until || null, o.webhookId, o.kind, o.payload, o.seq, now, now, now);
+  }
+  private kickHooks() { try { this.ctx.waitUntil(this.pumpHooks()); } catch { /* 요청 문맥이 아니면 alarm 이 보낸다 */ } }
+
+  // 이벤트 발생 → 활성 webhook 구독자마다 전달 행을 쌓고 발송을 깨운다.
+  private queueWebhookEvent(seq: number, type: string, data: any) {
+    if (!data || typeof data !== "object") return;
+    const now = Date.now(), name = type === "message" ? EV_MESSAGE : EV_TASK;
+    if (name === EV_TASK && data.status !== "queued") return;
+    const subs = name === EV_MESSAGE
+      ? this.q("select s.*, a.handle as agent_handle from event_subscriptions s join agents a on a.id=s.agent_id where s.event_name=? and s.state='active' and s.expires_at>?", EV_MESSAGE, now)
+      : this.q("select s.*, a.handle as agent_handle from event_subscriptions s join agents a on a.id=s.agent_id where s.event_name=? and s.agent_id=? and s.state='active' and s.expires_at>? and a.enabled=1", EV_TASK, data.agent_id, now);
+    if (!subs.length) return;
+    const room = this.get("id"); let queued = 0;
+    for (const s of subs) {
+      const args = json(s.args_json, {});
+      let occ: any = null;
+      if (name === EV_MESSAGE) {
+        if (args.exclude_self !== false && data.who === "ai" && data.handle === s.agent_handle) continue;
+        occ = messageOccurrence(room, data, EV_MESSAGE);
+      } else {
+        const m = this.one("select * from messages where id=?", data.message_id);
+        occ = taskOccurrence(room, data, m ? this.msgPub(m) : null, EV_TASK);
+      }
+      if (!occ) continue;
+      const pending = this.one("select count(*) n from hook_deliveries where sub_id=? and status='pending'", s.id)!.n as number;
+      if (pending >= SUB_PENDING_MAX) { this.q("update event_subscriptions set gap=1 where id=?", s.id); continue; } // 너무 밀리면 새 이벤트를 버리고 gap 신호
+      if (s.gap) {
+        this.enqueueHookDelivery({ sub: s, kind: "gap", payload: controlBody.gap(), seq: null, webhookId: "msg_gap_" + rand(12) });
+        this.q("update event_subscriptions set gap=0 where id=?", s.id);
+      }
+      this.enqueueHookDelivery({ sub: s, kind: "event", payload: JSON.stringify(occ), seq, webhookId: "msg_" + rand(16) });
+      queued++;
+    }
+    if (queued) this.kickHooks();
+  }
+
+  // 구독/갱신. 검증 순서: 이벤트 이름 → delivery → URL/비밀 → cursor/TTL → 한도 → 엔드포인트 확인.
+  private async subscribeEvents(p: P, b: any): Promise<Res> {
+    const now = Date.now();
+    const chk = checkArgs(b?.name, b?.arguments);
+    if (chk.error) return this.rpcRest(chk.error);
+    const type = chk.type!, name = type.name, args = name === EV_MESSAGE ? { exclude_self: chk.args!.exclude_self } : {};
+    const del = b?.delivery;
+    if (!del || typeof del !== "object" || Array.isArray(del)) return this.rpcRest(rpcError(E.InvalidParams, "InvalidParams: delivery { mode: 'webhook', url, secret } is required"));
+    if (del.mode !== undefined && del.mode !== "webhook") return this.rpcRest(rpcError(E.Unsupported, "Unsupported", { feature: "deliveryMode", value: String(del.mode) }));
+    if (!(type.delivery as readonly string[]).includes("webhook")) return this.rpcRest(rpcError(E.Unsupported, "Unsupported", { feature: "deliveryMode", value: "webhook" }));
+    const target = safeOutbound(del.url, this.env.DEV_LOCAL === "1");
+    if (!target.url) return this.rpcRest(rpcError(E.InvalidParams, "InvalidParams: delivery.url must be a public https address", { feature: "delivery.url", reason: target.error }));
+    if (!validWebhookSecret(del.secret)) return this.rpcRest(rpcError(E.InvalidParams, "InvalidParams: delivery.secret must be whsec_ followed by base64 of 24 to 64 random bytes", { feature: "delivery.secret" }));
+    let cursorSeq: number | null = null;
+    if (b.cursor !== undefined && b.cursor !== null) { cursorSeq = decodeCursor(b.cursor); if (cursorSeq === null) return this.rpcRest(rpcError(E.InvalidParams, "InvalidParams: cursor is not a cursor issued by this server")); }
+    let maxAgeMs: number | null = null;
+    if (b.maxAgeMs !== undefined && b.maxAgeMs !== null) { if (!Number.isInteger(b.maxAgeMs) || b.maxAgeMs < 0) return this.rpcRest(rpcError(E.InvalidParams, "InvalidParams: maxAgeMs must be a non-negative integer")); maxAgeMs = b.maxAgeMs; }
+    let ttlMs = SUB_TTL_DEFAULT_MS;
+    if (b.ttlMs !== undefined) {
+      if (b.ttlMs === null) ttlMs = SUB_TTL_MAX_MS; // 무만료 요청은 받지 않고 유한한 최대치를 준다(명세가 허용)
+      else if (typeof b.ttlMs !== "number" || !Number.isFinite(b.ttlMs) || b.ttlMs <= 0) return this.rpcRest(rpcError(E.InvalidParams, "InvalidParams: ttlMs must be a positive number or null"));
+      else ttlMs = Math.max(SUB_TTL_MIN_MS, Math.min(SUB_TTL_MAX_MS, Math.trunc(b.ttlMs)));
+    }
+    this.expireSubscriptions(now);
+    const url = target.url, sid = await this.subscriptionId(p.id, url, name, args);
+    const existing = this.one("select * from event_subscriptions where id=? and agent_id=?", sid, p.id);
+    if (!existing) {
+      if ((this.one("select count(*) n from event_subscriptions where agent_id=?", p.id)!.n as number) >= SUB_MAX_PER_AGENT) return this.rpcRest(rpcError(E.ResourceExhausted, "ResourceExhausted", { limit: "subscriptions", max: SUB_MAX_PER_AGENT }));
+      if ((this.one("select count(*) n from event_subscriptions")!.n as number) >= SUB_MAX_PER_ROOM) return this.rpcRest(rpcError(E.ResourceExhausted, "ResourceExhausted", { limit: "subscriptions", max: SUB_MAX_PER_ROOM }));
+    }
+    // SSRF: 구독 때일 뿐 아니라 전달 직전에도 해석된 주소를 다시 본다. 여기서는 DNS 확인 + 엔드포인트 확인 핸드셰이크.
+    const bad = await this.checkOutboundTarget(url);
+    if (bad) return this.rpcRest(rpcError(E.InvalidParams, "InvalidParams: delivery.url did not resolve to a public address", { feature: "delivery.url", reason: bad }));
+    const vkey = p.id + "|" + url;
+    if (!this.verified.has(vkey)) {
+      const v = await this.verifyHookEndpoint(url, del.secret, sid);
+      if (!v.ok) return this.rpcRest(rpcError(E.CallbackEndpointError, "CallbackEndpointError", { reason: v.reason }));
+      this.verified.add(vkey);
+    }
+    const expiresAt = now + ttlMs;
+    let prevStatus: any = null, truncated = false, queued = 0;
+    if (existing) {
+      // 갱신: 같은 키 → TTL 재부여, 비밀 교체(잠시 옛 비밀과 함께 서명), active 복구, 대기 중 재시도 재개.
+      prevStatus = { active: !!existing.active && existing.state === "active", lastDeliveryAt: existing.last_delivery_at ? new Date(existing.last_delivery_at).toISOString() : null, lastError: existing.last_error || null, ...(existing.failed_since ? { failedSince: new Date(existing.failed_since).toISOString() } : {}) };
+      const rotated = existing.secret !== del.secret;
+      this.q("update event_subscriptions set secret=?, prev_secret=?, prev_until=?, ttl_ms=?, expires_at=?, active=1, state='active', failures=0, failed_since=null, updated_at=? where id=?",
+        del.secret, rotated ? existing.secret : (existing.prev_secret || null), rotated ? now + HOOK_SECRET_GRACE_MS : (existing.prev_until || null), ttlMs, expiresAt, now, sid);
+      this.q("update hook_deliveries set next_at=? where sub_id=? and status='pending' and next_at>?", now, sid, now); // 중지됐던 재시도 재개
+      const fresh = this.one("select * from event_subscriptions where id=?", sid)!;
+      if (existing.gap) { this.enqueueHookDelivery({ sub: fresh, kind: "gap", payload: controlBody.gap(), seq: null, webhookId: "msg_gap_" + rand(12) }); this.q("update event_subscriptions set gap=0 where id=?", sid); truncated = true; queued++; }
+    } else {
+      this.q("insert into event_subscriptions(id,agent_id,event_name,args_json,url,secret,ttl_ms,expires_at,failures,active,state,gap,created_at,updated_at) values(?,?,?,?,?,?,?,?,0,1,'active',0,?,?)",
+        sid, p.id, name, JSON.stringify(args), url, del.secret, ttlMs, expiresAt, now, now);
+      const fresh = this.one("select * from event_subscriptions where id=?", sid)!;
+      // 재연결 재생: cursor 를 준 새 구독은 그 뒤 이벤트를 (보존 범위·maxAgeMs 안에서) 쌓는다. cursor null 이면 지금부터.
+      if (cursorSeq !== null) { const r = this.replayFor(p, fresh, cursorSeq, maxAgeMs, sid); truncated = r.truncated; queued += r.queued; }
+    }
+    this.audit(p.handle, "events.subscribe", `${name}:${sid}`); // URL·시크릿은 감사 기록에 남기지 않는다
+    if (queued) this.kickHooks();
+    this.arm();
+    const out: any = { resultType: "complete", id: sid, refreshBefore: new Date(expiresAt).toISOString(), cursor: this.watermarkFor(sid), truncated };
+    if (prevStatus) out.deliveryStatus = prevStatus;
+    return ok(out);
+  }
+  private async unsubscribeEvents(p: P, b: any): Promise<Res> {
+    const chk = checkArgs(b?.name, b?.arguments);
+    if (chk.error) return this.rpcRest(chk.error);
+    const name = chk.type!.name, args = name === EV_MESSAGE ? { exclude_self: chk.args!.exclude_self } : {};
+    const del = b?.delivery;
+    if (!del || typeof del !== "object" || typeof del.url !== "string") return this.rpcRest(rpcError(E.InvalidParams, "InvalidParams: delivery.url is required"));
+    const target = safeOutbound(del.url, this.env.DEV_LOCAL === "1");
+    if (!target.url) return this.rpcRest(rpcError(E.InvalidParams, "InvalidParams: delivery.url is not a valid callback URL"));
+    this.expireSubscriptions(Date.now());
+    const sid = await this.subscriptionId(p.id, target.url, name, args);
+    const row = this.one("select * from event_subscriptions where id=? and agent_id=?", sid, p.id);
+    if (!row) return this.rpcRest(rpcError(E.NotFound, "NotFound", { kind: "subscription" }));
+    this.q("delete from hook_deliveries where sub_id=? and status='pending' and kind<>'terminated'", sid);
+    this.q("delete from event_subscriptions where id=?", sid);
+    this.audit(p.handle, "events.unsubscribe", `${name}:${sid}`);
+    return ok({});
+  }
+  // cursor 뒤의 (아직 안 보낸) 이벤트를 전달 행으로 쌓는다. 반환값 truncated 는 일부를 건너뛰었다는 신호.
+  private replayFor(p: P, sub: Row, cursorSeq: number, maxAgeMs: number | null, subId: string): { truncated: boolean; queued: number } {
+    const room = this.get("id"), name = sub.event_name, args = json(sub.args_json, {}), head = this.headSeq(), lo = this.one("select min(seq) a from events")?.a || 0;
+    let truncated = false, start = cursorSeq;
+    if (start > head) { start = head; truncated = true; } else if (lo && start < lo - 1) { start = lo - 1; truncated = true; }
+    let floor = 0;
+    if (maxAgeMs !== null) { floor = Date.now() - maxAgeMs; if (this.one("select 1 x from events where seq>? and seq<=? and at<? limit 1", start, head, floor)) truncated = true; }
+    if (start >= head) return { truncated, queued: 0 };
+    const rows = this.q("select seq, type, data from events where seq>? and seq<=? and at>=? order by seq limit 4001", start, head, floor);
+    const occs: { seq: number; occ: any }[] = [];
+    for (const r of rows.slice(0, 4000)) { const occ = this.streamOccurrence(room, p, name, args.exclude_self !== false, r.type, json(r.data, null)); if (occ) occs.push({ seq: r.seq, occ }); }
+    if (rows.length > 4000) truncated = true;
+    let list = occs; if (list.length > REPLAY_MAX) { list = list.slice(-REPLAY_MAX); truncated = true; }
+    for (const x of list) this.enqueueHookDelivery({ sub, kind: "event", payload: JSON.stringify(x.occ), seq: x.seq, webhookId: "msg_" + rand(16) });
+    return { truncated, queued: list.length };
+  }
+  // 에이전트 삭제·토큰 회수·비활성화 시: 서명된 terminated 봉투를 보내고 구독을 지운다.
+  // 봉투는 구독이 지워진 뒤에도 보내야 해서 전달 행에 url·비밀을 복사해 둔다.
+  private terminateSubs(agentId: string | null, reason: string) {
+    if (!this.made) return;
+    const subs = agentId ? this.q("select * from event_subscriptions where agent_id=?", agentId) : this.q("select * from event_subscriptions");
+    if (!subs.length) return;
+    const payload = controlBody.terminated(E.Forbidden, "Forbidden", reason);
+    for (const s of subs) {
+      this.enqueueHookDelivery({ sub: s, kind: "terminated", payload, seq: null, webhookId: "msg_terminated_" + rand(12) });
+      this.q("delete from hook_deliveries where sub_id=? and status='pending' and kind<>'terminated'", s.id);
+      this.q("delete from event_subscriptions where id=?", s.id);
+      if (agentId) this.verified.delete(agentId + "|" + s.url);
+    }
+    this.kickHooks();
+  }
+  // 공개 인터넷 주소인지: 정적 호스트 검사는 safeOutbound, 운영 환경에서는 DNS(DoH) 해석 결과까지 확인한다.
+  private async checkOutboundTarget(url: string): Promise<string | null> {
+    if (this.env.DEV_LOCAL === "1") return null; // 로컬 시험은 127.0.0.1 수신 서버를 허용
+    const host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (/^\d+(\.\d+){3}$/.test(host) || host.includes(":")) return null; // IP 리터럴은 safeOutbound 가 이미 거른다
+    for (const type of ["A", "AAAA"]) {
+      let j: any = null;
+      try {
+        const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`, { headers: { accept: "application/dns-json" }, redirect: "manual", signal: AbortSignal.timeout(3000) });
+        if (!r.ok) return "dns_unavailable";
+        j = await r.json();
+      } catch { return "dns_unavailable"; }
+      for (const a of (Array.isArray(j?.Answer) ? j.Answer : [])) {
+        if ((a?.type === 1 || a?.type === 28) && isBlockedIp(String(a.data || ""))) return "private_address";
+      }
+    }
+    return null;
+  }
+  // 엔드포인트 확인(anti-flooding): verification 봉투의 challenge 를 2xx 본문에 그대로 에코해야 활성화한다.
+  private async verifyHookEndpoint(url: string, secret: string, subId: string): Promise<{ ok: boolean; reason?: string }> {
+    const challenge = rand(24), webhookId = "msg_verification_" + rand(12), body = controlBody.verification(challenge);
+    const ts = Math.floor(Date.now() / 1000), sig = await webhookSign(secret, webhookId, ts, body);
+    let status = 0, text = "", fail: string | null = null;
+    try {
+      const r = await fetch(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(HOOK_TIMEOUT_MS), body,
+        headers: { "Content-Type": "application/json", "User-Agent": "NOKEY-Webhook/2", "webhook-id": webhookId, "webhook-timestamp": String(ts), "webhook-signature": sig, "X-MCP-Subscription-Id": subId } });
+      status = r.status;
+      if (status >= 200 && status < 300) {
+        const rd = r.body?.getReader(), dec = new TextDecoder(); let n = 0;
+        if (rd) for (;;) { const { done, value } = await rd.read(); if (done) break; n += value.length; if (n > HOOK_VERIFY_BODY_MAX) { await rd.cancel(); break; } text += dec.decode(value, { stream: true }); }
+      } else { try { await r.body?.cancel(); } catch { /* 응답 본문은 쓰지 않는다 */ } }
+    } catch (e: any) { fail = hookErrorCategory(e); }
+    if (fail) return { ok: false, reason: fail };
+    if (status < 200 || status >= 300) return { ok: false, reason: status >= 500 ? "http_5xx" : "http_4xx" };
+    const j = json(text, null);
+    if (!j || typeof j !== "object" || typeof j.challenge !== "string" || !safeEqual(j.challenge, challenge)) return { ok: false, reason: "challenge_failed" };
+    return { ok: true };
+  }
+  // 쌓인 webhook 전달을 보낸다. DO 안에서 한 번에 하나만(pumping) 돌고, 새 이벤트·alarm 이 깨운다.
+  private async pumpHooks(): Promise<void> {
+    if (this.pumping || !this.made || !this.get("id")) return;
+    this.pumping = true;
+    const deadline = Date.now() + 15000;
+    try {
+      for (;;) {
+        const now = Date.now(); if (now > deadline) break;
+        const due = this.q("select d.* from hook_deliveries d left join event_subscriptions s on s.id=d.sub_id where d.status='pending' and d.next_at<=? and (d.kind='terminated' or (s.state='active' and s.expires_at>?)) order by d.next_at, d.rowid limit 6", now, now);
+        if (!due.length) break;
+        for (const d of due) await this.deliverHook(d);
+      }
+    } finally {
+      this.pumping = false;
+      if (this.made) this.arm();
+    }
+  }
+  private noteSubFailure(subId: string, category: string, lastStatus: string, now: number) {
+    const s = this.one("select * from event_subscriptions where id=?", subId); if (!s) return;
+    const failures = (Number(s.failures) || 0) + 1;
+    if (failures >= HOOK_SUSPEND_AFTER) this.q("update event_subscriptions set failures=?, active=0, state='suspended', failed_since=coalesce(failed_since, ?), last_error=?, last_status=?, last_attempt_at=? where id=?", failures, now, category, lastStatus, now, subId);
+    else this.q("update event_subscriptions set failures=?, last_error=?, last_status=?, last_attempt_at=? where id=?", failures, category, lastStatus, now, subId);
+  }
+  private async deliverHook(d: Row): Promise<void> {
+    const now = Date.now(), isTerminated = d.kind === "terminated";
+    if (!isTerminated) {
+      const sub = this.one("select * from event_subscriptions where id=?", d.sub_id);
+      if (!sub || sub.expires_at <= now) { this.q("update hook_deliveries set status='cancelled', updated=?, last_error=? where id=?", now, "subscription_inactive", d.id); return; }
+      if (sub.state !== "active") return; // 중지(suspended): refresh 가 다시 켤 때까지 그대로 둔다
+      const ag = this.one("select * from agents where id=?", d.agent_id);
+      if (!ag || !ag.enabled) { this.q("update hook_deliveries set status='cancelled', updated=? where id=?", now, d.id); return; }
+      const bad = await this.checkOutboundTarget(d.url); // 전달 시점 재검사(리바인딩은 정적 검사만으로 막히지 않는다)
+      if (bad) { this.q("update hook_deliveries set status='abandoned', attempts=attempts+1, updated=?, last_error=? where id=?", now, "connection_refused", d.id); this.noteSubFailure(d.sub_id, "connection_refused", "blocked", now); return; }
+    }
+    // 본문: 이벤트·gap 봉투에는 커서(워터마크)를 붙이고, terminated 는 그대로 보낸다.
+    let body = String(d.payload || "");
+    if (d.kind === "event" || d.kind === "gap") { const o = json(body, {}) || {}; o.cursor = this.watermarkFor(d.sub_id); body = JSON.stringify(o); }
+    const ts = Math.floor(Date.now() / 1000);
+    const sigs = [await webhookSign(d.secret, d.webhook_id, ts, body)];
+    if (d.prev_secret && d.prev_until && d.prev_until > now) sigs.push(await webhookSign(d.prev_secret, d.webhook_id, ts, body)); // 비밀 회전 유예: 옛·새 비밀로 함께 서명
+    let status = 0, fail: string | null = null;
+    try {
+      const r = await fetch(d.url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(HOOK_TIMEOUT_MS), body,
+        headers: { "Content-Type": "application/json", "User-Agent": "NOKEY-Webhook/2", "webhook-id": d.webhook_id, "webhook-timestamp": String(ts), "webhook-signature": sigs.join(" "), "X-MCP-Subscription-Id": d.sub_id } });
+      status = r.status;
+      try { await r.body?.cancel(); } catch { /* 응답 본문은 읽거나 저장하지 않는다 */ }
+    } catch (e: any) { fail = hookErrorCategory(e); }
+    const done = Date.now();
+    if (!fail && status >= 200 && status < 300) {
+      this.q("update hook_deliveries set status='done', attempts=attempts+1, updated=?, last_error=null where id=?", done, d.id);
+      if (!isTerminated) this.q("update event_subscriptions set last_delivery_at=?, last_attempt_at=?, last_status=?, last_error=null, failures=0 where id=?", done, done, String(status), d.sub_id);
+      return;
+    }
+    const category = fail || (status >= 500 ? "http_5xx" : "http_4xx");
+    // 410 Gone(과 413)은 그 전달만 포기하고 구독 자체에는 영향을 주지 않는다(명세). 그 밖의 4xx(408/425/429 제외)도 재시도하지 않는다.
+    const noRetry = status === 410 || status === 413 || (!fail && status >= 300 && status < 500 && ![408, 425, 429].includes(status));
+    const tries = (Number(d.attempts) || 0) + 1;
+    if (noRetry || tries > HOOK_BACKOFF_S.length) {
+      this.q("update hook_deliveries set status='abandoned', attempts=?, updated=?, last_error=? where id=?", tries, done, category, d.id);
+      if (!isTerminated && status !== 410 && status !== 413) this.noteSubFailure(d.sub_id, category, String(status || category), done);
+      else if (!isTerminated) this.q("update event_subscriptions set last_status=?, last_attempt_at=? where id=?", String(status), done, d.sub_id);
+      return;
+    }
+    const delay = HOOK_BACKOFF_S[tries - 1] * 1000 * (0.8 + Math.random() * 0.4);
+    this.q("update hook_deliveries set attempts=?, next_at=?, updated=?, last_error=? where id=?", tries, done + delay, done, category, d.id);
+    if (!isTerminated) this.q("update event_subscriptions set last_attempt_at=?, last_status=?, last_error=? where id=?", done, String(status || category), category, d.sub_id);
+  }
+
   // ───────── 사람 승인
   private ask(kind: string, by: string, data: any) {
     if (kind === "handoff" && this.q("select data from approvals where kind='handoff' and status='pending'").some((a) => json(a.data, {}).task_id === data.task_id)) return null;
@@ -912,6 +1218,9 @@ export class Room extends DurableObject<Env> {
       const r = this.pollEvents(p, { name: chk.type!.name, exclude_self: chk.args!.exclude_self, cursorSeq, maxAgeMs: body.maxAgeMs ?? null, maxEvents: Math.min(Number(body.maxEvents) || 50, 200) });
       return ok({ resultType: "complete", ...r });
     }
+    // SEP-3415 events/subscribe · events/unsubscribe (webhook 전달. MCP 와 같은 계산을 REST 로도 연다)
+    if (a === "events" && b === "subscribe" && m === "POST") return await this.subscribeEvents(p, body);
+    if (a === "events" && b === "unsubscribe" && m === "POST") return await this.unsubscribeEvents(p, body);
     return err(404, "not_found", "Not found");
   }
 
@@ -966,8 +1275,9 @@ export class Room extends DurableObject<Env> {
     const now = Date.now(), t = [
       this.one("select min(next_at) t from outbox where status='pending'")?.t, this.one("select min(due) t from tasks where status='delivered' and due is not null")?.t,
       this.one("select min(retry_at) t from agents where status='limited'")?.t, this.dirty.size ? now + 6000 : null,
+      this.one("select min(d.next_at) t from hook_deliveries d left join event_subscriptions s on s.id=d.sub_id where d.status='pending' and (d.kind='terminated' or (s.state='active' and s.expires_at>?))", now)?.t,
     ].filter((x): x is number => typeof x === "number");
-    if (!t.length) return; const at = Math.max(now + 5, Math.min(...t));
+    if (!t.length) return; const at = Math.max(now + 250, Math.min(...t));
     if (!this.armed || at < this.armed - 20 || this.armed < now) { this.armed = at; this.ctx.waitUntil(this.ctx.storage.setAlarm(at)); }
   }
   async alarm() {
@@ -976,6 +1286,8 @@ export class Room extends DurableObject<Env> {
     for (const a of this.q("select * from agents where status='limited' and retry_at<=?", now)) { this.q("update agents set status='ready', retry_at=null, last_error=null where id=?", a.id); this.emitAgent(a.id); }
     for (const t of this.q("select * from tasks where status='delivered' and due is not null and due<=?", now)) this.failTask(t, "timeout");
     for (const o of this.q("select * from outbox where status='pending' and next_at<=? order by next_at limit 10", now)) await this.deliver(o);
+    this.expireSubscriptions(now);
+    await this.pumpHooks();
     this.arm();
   }
   private async deliver(o: Row) {

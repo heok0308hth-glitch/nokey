@@ -61,7 +61,7 @@ async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Res
   const s = p.slice(1);
 
   if (m === "GET" && s.length === 1) {
-    if (s[0] === "health") return send(ok({ ok: true, service: "nokey", version: VERSION, supports: ["rest", "openapi-3.1", "mcp-streamable-http", "mcp-sse-notifications", "mcp-long-poll", "mcp-events-sep-3415", "webhook-signed", "websocket"] }), cors);
+    if (s[0] === "health") return send(ok({ ok: true, service: "nokey", version: VERSION, supports: ["rest", "openapi-3.1", "mcp-streamable-http", "mcp-sse-notifications", "mcp-long-poll", "mcp-events-sep-3415", "mcp-events-webhook", "webhook-signed", "websocket"] }), cors);
     if (s[0] === "config") return send(ok({ google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), contact: env.CONTACT_EMAIL || "", operator: env.OPERATOR_NAME || "" }), cors);
     if (s[0] === "catalog") return send(ok({ uac: "assistant/v1", assistants: catalog, conformance }), { ...cors, "Cache-Control": "public, max-age=300" });
   }
