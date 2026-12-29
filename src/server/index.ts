@@ -2,7 +2,7 @@ import catalog from "./catalog.json";
 import conformance from "./conformance.json";
 import { mcpOne } from "./mcp";
 import { openapi } from "./openapi";
-import { err, json as parse, ok, rand, ROOM_RE, sha, str, TOKEN_RE, type Env, type Res } from "./util";
+import { err, json as parse, ok, periodOf, rand, ROOM_RE, sha, str, TOKEN_RE, type Env, type Res } from "./util";
 export { Room } from "./room";
 export { User, Gate } from "./user";
 
@@ -92,6 +92,11 @@ async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Res
     if (m === "DELETE") { if (me) await userStub(env, me.uid).closeSession(me.session); return send(ok({ signed_out: true }), { "Set-Cookie": setCookie(req, "nk", "", 0) }); }
   }
   if (s[0] === "me") {
+    // PR-3: 이번 달(UTC YYYY-MM) 인계 수·요금제·소프트 한도. 로그인한 사람(Google·손님 공통)만.
+    if (m === "GET" && s[1] === "usage" && !s[2]) {
+      if (!me) return send({ status: 401, body: { ok: false, error: "auth_required" } });
+      return send(ok(await userStub(env, me.uid).usage(periodOf())));
+    }
     if (!me) return send(ok({ me: null }));
     const u = userStub(env, me.uid);
     if (m === "GET" && !s[1]) return send(ok({ me, ...(await u.me()) }));
@@ -176,6 +181,6 @@ async function google(req: Request, env: Env, url: URL, step?: string): Promise<
   const uid = "u_" + (await sha("google:" + c.sub)).slice(0, 32), u = userStub(env, uid), old = await whoami(req, env);
   const v = await u.open({ uid, name: c.name || String(c.email || "").split("@")[0], email: c.email, picture: String(c.picture || "").startsWith("https://") ? c.picture : "", provider: "google" }, req.headers.get("User-Agent") || "");
   // 손님으로 만들던 방을 그대로 계정으로 옮긴다.
-  if (old && old.provider === "guest" && old.uid !== uid) { const g = userStub(env, old.uid); for (const room of (await g.me()).rooms) { const role = await roomStub(env, room.id).rebind(old.uid, uid); if (role) await u.addRoom(room.id, room.title, role); } await g.wipe(); }
+  if (old && old.provider === "guest" && old.uid !== uid) { const g = userStub(env, old.uid); for (const room of (await g.me()).rooms) { const role = await roomStub(env, room.id).rebind(old.uid, uid); if (role) await u.addRoom(room.id, room.title, role); } await u.adoptUsage(await g.exportUsage()); await g.wipe(); }
   return go(decodeURIComponent(back || "%2F"), [clear, setCookie(req, "nk", v, 60 * 86400)]);
 }

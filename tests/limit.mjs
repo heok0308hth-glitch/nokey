@@ -10,12 +10,13 @@ import { check, report, section } from "./lib.mjs";
 const dir = mkdtempSync(join(tmpdir(), "nk-limit-"));
 const out = join(dir, "uac.mjs");
 await build({ entryPoints: ["src/shared/uac.ts"], bundle: true, format: "esm", outfile: out });
-const { detectLimit, LIMIT_CONFIDENCE, normalizeLimit } = await import(pathToFileURL(out).href);
+const { detectLimit, LIMIT_CONFIDENCE, normalizeLimit, FREE_MONTHLY_HANDOFF_LIMIT } = await import(pathToFileURL(out).href);
 const now = 1_800_000_000_000;
 const cls = (t) => { const l = detectLimit(t, now); return !l ? "none" : l.confidence >= LIMIT_CONFIDENCE ? "limit" : "mention"; };
 
 section("한도 판정 임계값");
 check("LIMIT_CONFIDENCE = 0.7 (route() 의 승인 요청 경계와 같다)", LIMIT_CONFIDENCE === 0.7, LIMIT_CONFIDENCE);
+check("FREE_MONTHLY_HANDOFF_LIMIT = 20", FREE_MONTHLY_HANDOFF_LIMIT === 20, FREE_MONTHLY_HANDOFF_LIMIT);
 check("빈 문자열·없는 입력 → null", detectLimit("", now) === null && detectLimit(undefined, now) === null);
 check("600자 초과 글은 한도가 아니다", detectLimit("The API returns 429 when the rate limit reached. ".repeat(20), now) === null);
 

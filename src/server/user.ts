@@ -1,17 +1,30 @@
-// 사람 1명 = Durable Object 1개. 세션과 "내가 들어간 방 목록"만 가진다.
+// 사람 1명 = Durable Object 1개. 세션과 "내가 들어간 방 목록", 월간 인계 집계를 가진다.
 import { DurableObject } from "cloudflare:workers";
+import { FREE_MONTHLY_HANDOFF_LIMIT } from "../shared/uac";
 import { rand, sha, str, type Env, type Row } from "./util";
 
-const DAY = 864e5, SESSION_DAYS = 60;
+const DAY = 864e5, SESSION_DAYS = 60, PERIOD_RE = /^\d{4}-\d{2}$/;
+// 결제 연동 전이라 요금제는 free 하나뿐이다. 관리·테스트용으로 plan 문자열만 저장해 둔다.
+const PLAN_LIMITS: Record<string, number> = { free: FREE_MONTHLY_HANDOFF_LIMIT };
 
 export class User extends DurableObject<Env> {
   private sql: SqlStorage; private made = false;
-  constructor(ctx: DurableObjectState, env: Env) { super(ctx, env); this.sql = ctx.storage.sql; this.made = this.sql.exec("select 1 from sqlite_master where name='profile'").toArray().length > 0; }
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env); this.sql = ctx.storage.sql;
+    this.made = this.sql.exec("select 1 from sqlite_master where name='profile'").toArray().length > 0;
+    if (this.made) this.extra(); // PR-3에서 더한 표를 이미 있던 사용자 DO에도 만든다.
+  }
   private schema() {
     this.made = true;
     this.sql.exec(`create table if not exists profile(uid text primary key, name text, email text, picture text, provider text, created integer);
       create table if not exists sessions(hash text primary key, id text, ua text, created integer, last integer, expires integer);
       create table if not exists rooms(id text primary key, title text, role text, at integer);`);
+    this.extra();
+  }
+  private extra() {
+    this.sql.exec(`create table if not exists usage(period text primary key, handoffs integer not null default 0);
+      create table if not exists usage_events(period text, idem text, at integer, primary key(period, idem));
+      create table if not exists settings(k text primary key, v text);`);
   }
   private q(s: string, ...a: any[]): Row[] { return !this.made ? [] : this.sql.exec(s, ...a).toArray() as Row[]; }
 
@@ -38,6 +51,33 @@ export class User extends DurableObject<Env> {
   seen(id: string) { this.q("update rooms set at=? where id=?", Date.now(), id); }
   forgetRoom(id: string) { this.q("delete from rooms where id=?", id); }
   count() { return this.q("select id from rooms where role='owner'").length; }
+
+  // ───────── 월간 인계 집계 (PR-3). 실제 handoff()가 일어난 순간에만 방에서 불린다.
+  // 같은 방·같은 작업(멱등키)은 그 달(UTC YYYY-MM)에 한 번만 센다.
+  countHandoff(period: string, idem: string): { counted: boolean; handoffs: number } {
+    if (!this.made || !PERIOD_RE.test(period) || !idem) return { counted: false, handoffs: 0 };
+    const k = str(idem, 200);
+    if (this.q("select 1 from usage_events where period=? and idem=?", period, k).length) return { counted: false, handoffs: this.handoffs(period) };
+    this.q("insert into usage_events(period, idem, at) values(?,?,?)", period, k, Date.now());
+    this.q("insert into usage(period, handoffs) values(?, 1) on conflict(period) do update set handoffs=handoffs+1", period);
+    return { counted: true, handoffs: this.handoffs(period) };
+  }
+  private handoffs(period: string): number { return Number(this.q("select handoffs from usage where period=?", period)[0]?.handoffs || 0); }
+  private plan(): string { return String(this.q("select v from settings where k='plan'")[0]?.v || "free"); }
+  // 관리·테스트용 내부 통로. 공개 HTTP 경로는 없다(결제 연동 전이라 free 외 요금제는 자동 부여하지 않는다).
+  setPlan(plan: string) { if (!this.made) this.schema(); this.q("insert into settings(k,v) values('plan',?) on conflict(k) do update set v=excluded.v", str(plan, 20) || "free"); }
+  usage(period: string) {
+    if (!this.made) this.schema();
+    const plan = this.plan(), handoffs = this.handoffs(period), limit = PLAN_LIMITS[plan] ?? FREE_MONTHLY_HANDOFF_LIMIT;
+    return { plan, period, handoffs, limit, remaining: Math.max(0, limit - handoffs), soft_limit_reached: handoffs >= limit };
+  }
+  // 손님 → Google 로그인 전환 때 그 달까지 쌓인 인계 수를 새 계정으로 옮긴다(손님 DO는 곧 지워진다).
+  exportUsage() { return { usage: this.q("select period, handoffs from usage"), events: this.q("select period, idem, at from usage_events") }; }
+  adoptUsage(d: { usage?: Row[]; events?: Row[] }) {
+    if (!this.made) this.schema();
+    for (const e of (d?.events || []).slice(0, 5000)) if (PERIOD_RE.test(String(e.period)) && e.idem) this.q("insert or ignore into usage_events(period, idem, at) values(?,?,?)", e.period, str(e.idem, 200), Number(e.at) || Date.now());
+    for (const u of d?.usage || []) if (PERIOD_RE.test(String(u.period))) this.q("insert into usage(period, handoffs) values(?,?) on conflict(period) do update set handoffs=handoffs+excluded.handoffs", u.period, Number(u.handoffs) || 0);
+  }
   async wipe() { await this.ctx.storage.deleteAll(); this.made = false; }
 }
 

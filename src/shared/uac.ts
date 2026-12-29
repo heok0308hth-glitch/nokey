@@ -9,6 +9,8 @@ export type Transport = (typeof TRANSPORTS)[number];
 export const SIGNALS = ["http_429", "text", "usage_field", "reported", "silence"] as const;
 export type Signal = (typeof SIGNALS)[number];
 export const MAX_BODY = 12000;
+// 무료 요금제의 한 달 인계 한도. 결제 연동 전이라 실제 차단에는 쓰지 않고 soft_limit_reached 안내에만 쓴다.
+export const FREE_MONTHLY_HANDOFF_LIMIT = 20;
 
 export const RULES = [
   "Stay on the current thread and shared documents. Read recent messages before replying.",

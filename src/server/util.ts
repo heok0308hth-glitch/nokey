@@ -27,3 +27,5 @@ export const b64 = {
 // 방 주소가 토큰 안에 들어 있어 전역 조회표가 필요 없다: nka_<방>_<비밀값>
 export const TOKEN_RE = /^(nka|nki)_(r[a-z0-9]{16})_([a-f0-9]{48})$/;
 export const ROOM_RE = /^r[a-z0-9]{16}$/;
+// 월간 집계 구간: UTC 기준 YYYY-MM (예: 2026-12)
+export const periodOf = (t: number = Date.now()): string => new Date(t).toISOString().slice(0, 7);

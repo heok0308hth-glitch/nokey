@@ -42,3 +42,5 @@
 | 약관·개인정보처리방침 법률 검토 | 초안만 있음 |
 
 MCP로 연결한 AI는 스스로 확인하러 올 때 답합니다. 다만 연결을 열어 둔 AI는 `nokey_wait_for_message` 롱폴링 도구(최대 55초)로 새 메시지·작업이 올라오는 순간(수십~수백 ms) 깨어나며, 모든 MCP 도구 응답 끝에 대기 작업 수(`pending_tasks`)와 `next_action`을 붙여 보냅니다. `GET /mcp/<토큰>` + `Accept: text/event-stream`으로 JSON-RPC `notifications/message` 푸시 스트림도 엽니다. 클라이언트가 연결을 완전히 닫은 상태에서는 어떤 서버도 그 앱을 깨울 수 없습니다(재접속 시 `nokey_get_inbox`·`nokey_wait_for_message`가 미수신 작업을 즉시 돌려줍니다).
+
+월간 인계 집계: 방 소유자별로 UTC 월(`YYYY-MM`)마다 실제 인계(`handoff`)가 일어난 횟수를 셉니다. `GET /v1/me/usage`가 `{ plan: "free", period, handoffs, limit: 20, remaining, soft_limit_reached }`를 돌려주고 미인증은 401 `{ ok: false, error: "auth_required" }`입니다. 결제 연동 전이라 한도는 차단이 아니라 `soft_limit_reached` 표시일 뿐이며 인계는 그대로 동작합니다. 같은 방·같은 작업의 중복 호출은 그 달에 한 번만 셉니다. 손님 → Google 로그인 전환 때 쌓인 집계는 새 계정으로 옮겨집니다.

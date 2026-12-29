@@ -6,7 +6,7 @@ import * as Y from "yjs";
 import { KINDS, LIMIT_CONFIDENCE, MAX_BODY, RULES, cleanRefs, detectLimit, estimateTokens, normalizeLimit, parseReply, type Limit, type Transport } from "../shared/uac";
 import { applyOps, fromLegacy, fromMarkdown, insert, readBlocks, root, toMarkdown, type Block, type Op } from "../shared/blocks";
 import { HANDLE_RE, mentions, resolveMention, safeOutbound, safeUrl, toHandle } from "../shared/safe";
-import { b64, err, hmac, id, int, json, ok, rand, sha, str, type Env, type Res, type Row } from "./util";
+import { b64, err, hmac, id, int, json, ok, periodOf, rand, sha, str, type Env, type Res, type Row } from "./util";
 
 type P = { k: "user" | "agent"; id: string; handle: string; name: string; role: string; row: Row };
 export type Call = { auth: { uid?: string; token?: string }; method: string; path: string[]; query: Record<string, string>; body: any; idem?: string; origin: string };
@@ -106,6 +106,8 @@ export class Room extends DurableObject<Env> {
     return ok({ room: this.roomPub(), doc: d.id }, 201);
   }
   private handleOf(uid: string): string { return this.one("select handle from members where uid=?", uid)?.handle || "human"; }
+  // 방 소유자(방장). 방장이 나가면 dropMember가 다음 사람을 owner로 올리므로 members의 role이 늘 현재 소유자다.
+  private ownerUid(): string | undefined { return this.one("select uid from members where role='owner' order by joined, rowid limit 1")?.uid; }
   private freeHandle(base: string): string {
     const h = toHandle(base) || "guest"; const taken = (x: string) => x === "all" || x === "system" || !!this.one("select 1 from members where handle=? union select 1 from agents where handle=?", x, x);
     if (!taken(h)) return h;
@@ -223,7 +225,7 @@ export class Room extends DurableObject<Env> {
     if (a === "sync" && m === "GET") return ok(this.sync(int(c.query.since, 0, 9e15, 0)));
     if (a === "messages" && !b) {
       if (m === "GET") { const before = int(c.query.before, 0, 9e15, 9e15); const rows = this.q("select * from messages where seq<? order by seq desc limit 80", before).reverse(); return ok({ messages: rows.map(this.msgPub), tasks: this.tasksFor(rows), more: rows.length === 80 }); }
-      if (m === "POST") return this.post(p, { ...body, idem: c.idem || body.idem });
+      if (m === "POST") return await this.post(p, { ...body, idem: c.idem || body.idem });
     }
     if (a === "messages" && b && d === "verdict" && m === "POST") {
       const v = ["verified", "rejected", ""].includes(body.verdict) ? body.verdict : null; if (v === null) return err(400, "invalid_verdict", "verdict must be verified, rejected or empty");
@@ -260,7 +262,7 @@ export class Room extends DurableObject<Env> {
       }
       if (d === "token" && m === "POST") { this.q("delete from tokens where agent_id=?", g.id); for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "rotated"); this.audit(p.handle, "agent.token", g.handle); return ok({ connect: await this.issue(g, c.origin) }); }
       if (d === "token" && m === "DELETE") { this.q("delete from tokens where agent_id=?", g.id); for (const ws of this.ctx.getWebSockets("agent:" + g.id)) ws.close(4003, "revoked"); this.audit(p.handle, "agent.revoke", g.handle); this.q("update agents set status='invited' where id=?", g.id); this.emitAgent(g.id); return ok({ revoked: true }); }
-      if (d === "limit" && m === "POST") return this.limited(g, normalizeLimit({ ...body, confidence: 1 }, Date.now()), p.handle);
+      if (d === "limit" && m === "POST") return await this.limited(g, normalizeLimit({ ...body, confidence: 1 }, Date.now()), p.handle);
       if (d === "ready" && m === "POST") { this.q("update agents set status='ready', retry_at=null, last_error=null where id=?", g.id); this.emitAgent(g.id); return ok({ agent: this.agentPub(this.one("select * from agents where id=?", g.id)!) }); }
     }
     if (a === "tasks" && b) {
@@ -268,12 +270,12 @@ export class Room extends DurableObject<Env> {
       const g = this.one("select * from agents where id=?", t.agent_id);
       if (d === "carry" && m === "GET") { if (!g) return err(404, "not_found", "Not found"); return ok({ prompt: this.prompt(g, t, true), wake: this.wakeText(g) }); }
       if (d === "carry" && m === "POST") { if (g?.via === "manual" && t.status === "queued") this.setTask(t.id, "delivered"); return ok({ task: this.taskPub(this.one("select * from tasks where id=?", t.id)!) }); }
-      if (d === "answer" && m === "POST") { if (!g) return err(404, "not_found", "Not found"); return this.answer(g, t, String(body.text || ""), p.handle, body.limit === true); }
+      if (d === "answer" && m === "POST") { if (!g) return err(404, "not_found", "Not found"); return await this.answer(g, t, String(body.text || ""), p.handle, body.limit === true); }
       if (d === "retry" && m === "POST") { if (!g) return err(404, "not_found", "Not found"); this.setTask(t.id, "queued"); this.dispatch(t.id); return ok({ task: this.taskPub(this.one("select * from tasks where id=?", t.id)!) }); }
       if (d === "cancel" && m === "POST") { this.setTask(t.id, "cancelled"); return ok({ task: this.taskPub(this.one("select * from tasks where id=?", t.id)!) }); }
-      if (d === "handoff" && m === "POST") { const to = this.one("select * from agents where id=? and enabled=1", String(body.to || "")); if (!to) return err(404, "agent_not_found", "Pick an agent in this room"); const n = this.handoff(t, to, { by: p.handle }); return ok({ task: this.taskPub(n) }); }
+      if (d === "handoff" && m === "POST") { const to = this.one("select * from agents where id=? and enabled=1", String(body.to || "")); if (!to) return err(404, "agent_not_found", "Pick an agent in this room"); const n = await this.handoff(t, to, { by: p.handle }); return ok({ task: this.taskPub(n) }); }
     }
-    if (a === "approvals" && b && m === "POST") return this.decide(p, b, body.approve === true);
+    if (a === "approvals" && b && m === "POST") return await this.decide(p, b, body.approve === true);
     if (a === "ledger") {
       if (!b && m === "POST") return this.upsertLedger(p.handle, body, true);
       if (b && m === "PATCH") return this.upsertLedger(p.handle, { ...body, id: b }, true);
@@ -373,7 +375,7 @@ export class Room extends DurableObject<Env> {
     if (g.stop_on_consensus && this.openDecisions() >= 2) return "consensus";
     return null;
   }
-  private post(p: P, b: any): Res {
+  private async post(p: P, b: any): Promise<Res> {
     let kind = KINDS.includes(b.kind) ? b.kind : b.kind === undefined ? "message" : null;
     if (!kind) return err(400, "invalid_kind", "kind must be one of " + KINDS.join(", "));
     const body = String(b.body ?? "").replace(/\u0000/g, "").trim();
@@ -410,27 +412,27 @@ export class Room extends DurableObject<Env> {
     this.emit("message", this.msgPub(row));
     if (task && !late) this.setTask(task.id, "done", { reply_id: row.id });
     if (ai && p.row.status === "error") { this.q("update agents set status='ready', last_error=null where id=?", p.id); this.emitAgent(p.id); }
-    this.fanout(row, p);
+    await this.fanout(row, p);
     // 새 글을 기다리는 대기자와 SSE 스트림을 그 자리에서 깨운다(이 구간에는 await가 없다).
     this.wakeWaiters({ exceptAgent: ai ? p.id : undefined });
     this.notifyStreams({ exceptAgent: ai ? p.id : undefined }, { type: "message", seq: row.seq, message: this.msgPub(row) });
     return ok({ message: this.msgPub(row) }, 201);
   }
   private notice(reason: string, handle: string) { this.emit("notice", { reason, handle, at: Date.now() }); }
-  private fanout(m: Row, p: P) {
+  private async fanout(m: Row, p: P) {
     const agents = this.q("select * from agents where enabled=1"), known = new Set([...agents.map((a) => a.handle as string), ...this.q("select handle from members").map((x) => x.handle as string), "all"]);
     const said = new Set(mentions(m.body).map((x) => resolveMention(x, known)).filter(Boolean) as string[]);
     // @all은 사람만 쓸 수 있다. AI가 전원을 부르며 서로를 깨우는 폭주를 막는다.
     const to = agents.filter((a) => a.id !== p.id && (said.has(a.handle) || (said.has("all") && p.k === "user")));
     if (!to.length && p.k === "user" && m.reply_to) { const r = this.one("select author from messages where id=? and who='ai'", m.reply_to); const a = r && agents.find((x) => x.id === r.author); if (a) to.push(a); }
-    for (const a of to) this.newTask(m.id, a);
+    for (const a of to) await this.newTask(m.id, a);
   }
-  private newTask(mid: string, a: Row, from?: { task: string; checkpoint: string }): Row {
+  private async newTask(mid: string, a: Row, from?: { task: string; checkpoint: string }): Promise<Row> {
     const now = Date.now(), tid = id("t_");
     this.q("insert into tasks(id,message_id,agent_id,status,from_task,checkpoint,created,updated) values(?,?,?,'queued',?,?,?,?)", tid, mid, a.id, from?.task || null, from?.checkpoint || null, now, now);
     this.emit("task", this.taskPub(this.one("select * from tasks where id=?", tid)!));
     if (a.status === "limited" && !from) {
-      const next = this.nextFor(a); if (next) return this.handoff(this.one("select * from tasks where id=?", tid)!, next, { reason: a.last_error, retry_at: a.retry_at });
+      const next = this.nextFor(a); if (next) return await this.handoff(this.one("select * from tasks where id=?", tid)!, next, { reason: a.last_error, retry_at: a.retry_at });
     }
     this.dispatch(tid);
     const task = this.one("select * from tasks where id=?", tid)!;
@@ -486,21 +488,21 @@ export class Room extends DurableObject<Env> {
     const fit = (x: Row) => x.id !== a.id && !skip.includes(x.id) && !spent.has(x.provider) && x.status !== "limited" && x.status !== "error" && x.status !== "invited";
     return [...list.slice(i + 1), ...list.slice(0, Math.max(0, i))].find(fit) || null;
   }
-  private limited(a: Row, l: Limit, by: string): Res {
+  private async limited(a: Row, l: Limit, by: string): Promise<Res> {
     this.q("update agents set status='limited', retry_at=?, last_error=? where id=?", l.retry_at, l.reason, a.id); this.emitAgent(a.id); this.audit(by, "agent.limited", a.handle + ":" + l.signal);
     const moved: any[] = [];
     for (const t of this.q("select * from tasks where agent_id=? and status in ('queued','delivered','blocked')", a.id)) {
       this.q("update outbox set status='cancelled' where task_id=? and status='pending'", t.id);
-      moved.push(this.route(a, t, l));
+      moved.push(await this.route(a, t, l));
     }
     return ok({ status: "limited", retry_at: l.retry_at, estimated: l.estimated, tasks: moved });
   }
   // 확신이 낮으면 사람에게 묻고, 받을 AI가 없으면 그 사실을 알린다. 조용히 멈추지 않는다.
-  private route(a: Row, t: Row, l: Limit): any {
+  private async route(a: Row, t: Row, l: Limit): Promise<any> {
     const next = this.nextFor(a, this.chain(t));
     if (!next) { this.setTask(t.id, "limited", { error: l.reason }); this.emit("notice", { reason: "no_backup", handle: a.handle, at: Date.now() }); return { task_id: t.id, to: null }; }
     if (l.confidence < LIMIT_CONFIDENCE) { this.setTask(t.id, l.signal === "silence" ? "failed" : "limited", { error: l.reason }); this.ask("handoff", a.handle, { task_id: t.id, to: next.id, to_handle: next.handle, reason: l.reason, signal: l.signal }); return { task_id: t.id, to: next.handle, waiting: true }; }
-    this.handoff(t, next, { reason: l.reason, retry_at: l.retry_at, estimated: l.estimated });
+    await this.handoff(t, next, { reason: l.reason, retry_at: l.retry_at, estimated: l.estimated });
     return { task_id: t.id, to: next.handle };
   }
   private chain(t: Row): string[] { const out = [t.agent_id]; let x: Row | undefined = t; while (x?.from_task) { x = this.one("select * from tasks where id=?", x.from_task); if (x) out.push(x.agent_id); } return out; }
@@ -517,14 +519,17 @@ export class Room extends DurableObject<Env> {
       `${L("다음 할 일", "Next step")}: ${L("위 '맡은 일'에 바로 답한다.", "answer the task above.")}`,
     ].filter(Boolean).join("\n");
   }
-  private handoff(t: Row, to: Row, why: { reason?: string; retry_at?: number; estimated?: boolean; by?: string }): Row {
+  private async handoff(t: Row, to: Row, why: { reason?: string; retry_at?: number; estimated?: boolean; by?: string }): Promise<Row> {
     const from = this.one("select * from agents where id=?", t.agent_id), cp = this.digest(t);
     this.q("update outbox set status='cancelled' where task_id=? and status='pending'", t.id);
     this.setTask(t.id, "handed", { error: why.reason || null });
     const row = this.one("insert into messages(id,who,author,handle,name,kind,body,refs,reply_to,meta,created) values(?,'system','system','system','NOKEY','handoff',?,'[]',?,?,?) returning *", id("m_"), cp, t.message_id,
       JSON.stringify({ from: from?.handle, to: to.handle, reason: why.reason, retry_at: why.retry_at, estimated: why.estimated, by: why.by }), Date.now())!;
     this.emit("message", this.msgPub(row)); this.audit(why.by || "system", "handoff", `${from?.handle}>${to.handle}`);
-    return this.newTask(t.message_id, to, { task: t.id, checkpoint: cp });
+    // PR-3: 실제 인계가 일어난 순간에만 방 소유자의 이번 달(UTC YYYY-MM) 인계 수를 +1. 같은 방·같은 작업은 그 달에 한 번만 센다.
+    const owner = this.ownerUid();
+    if (owner) { try { await this.env.USER.get(this.env.USER.idFromName(owner)).countHandoff(periodOf(), `${this.get("id")}:${t.id}`); } catch (e: any) { console.error(JSON.stringify({ level: "error", route: "handoff.count", message: String(e?.message || e) })); } }
+    return await this.newTask(t.message_id, to, { task: t.id, checkpoint: cp });
   }
   private failTask(t: Row, reason: string) {
     const a = this.one("select * from agents where id=?", t.agent_id); if (!a) return this.setTask(t.id, "failed", { error: reason });
@@ -532,15 +537,15 @@ export class Room extends DurableObject<Env> {
     const next = this.nextFor(a, this.chain(t)); this.setTask(t.id, "failed", { error: reason });
     if (next) this.ask("handoff", a.handle, { task_id: t.id, to: next.id, to_handle: next.handle, reason, signal: "silence" }); else this.emit("notice", { reason: "task_failed", handle: a.handle, at: Date.now() });
   }
-  private answer(a: Row, t: Row, text: string, by: string, limit = false): Res {
+  private async answer(a: Row, t: Row, text: string, by: string, limit = false): Promise<Res> {
     if (!text.trim()) return err(400, "empty_body", "Paste the reply first");
     const l = detectLimit(text, Date.now());
     // 화면의 한도 배너에서 읽은 글(limit)이나 안내문 모양의 글만 한도로 본다. 한도 낱말만 스친 답은
     // 확신도가 LIMIT_CONFIDENCE 미만이라 한도로 올리지 않고 그대로 답으로 등록한다.
-    if (limit) return this.limited(a, l ? { ...l, confidence: 1 } : normalizeLimit({ signal: "text", reason: text.slice(0, 200), confidence: 1 }, Date.now()), by);
-    if (l && l.confidence >= LIMIT_CONFIDENCE) return this.limited(a, l, by);
+    if (limit) return await this.limited(a, l ? { ...l, confidence: 1 } : normalizeLimit({ signal: "text", reason: text.slice(0, 200), confidence: 1 }, Date.now()), by);
+    if (l && l.confidence >= LIMIT_CONFIDENCE) return await this.limited(a, l, by);
     const r = parseReply(text);
-    return this.post({ k: "agent", id: a.id, handle: a.handle, name: a.name, role: "agent", row: a }, { ...r, task_id: t.id, carried_by: by });
+    return await this.post({ k: "agent", id: a.id, handle: a.handle, name: a.name, role: "agent", row: a }, { ...r, task_id: t.id, carried_by: by });
   }
 
   // ───────── 실시간 대기(롱폴링)와 SSE 푸시 (외부 API 키 0: 이미 열린 MCP 연결로만 전달)
@@ -658,11 +663,11 @@ export class Room extends DurableObject<Env> {
     if (kind === "handoff" && this.q("select data from approvals where kind='handoff' and status='pending'").some((a) => json(a.data, {}).task_id === data.task_id)) return null;
     const a = this.one("insert into approvals(id,kind,by,data,status,created) values(?,?,?,?,'pending',?) returning *", id("q_"), kind, by, JSON.stringify(data), Date.now())!; this.emit("approval", this.apprPub(a)); return a;
   }
-  private decide(p: P, aid: string, yes: boolean): Res {
+  private async decide(p: P, aid: string, yes: boolean): Promise<Res> {
     const a = this.one("select * from approvals where id=? and status='pending'", aid); if (!a) return err(404, "not_found", "Already decided");
     const d = json(a.data, {});
     if (yes && a.kind === "doc_edit") { const r = this.editDoc(d.doc_id, d.ops, a.by); if (r.status !== 200) return r; }
-    if (yes && a.kind === "handoff") { const t = this.one("select * from tasks where id=?", d.task_id), to = this.one("select * from agents where id=? and enabled=1", d.to); if (!t || !to) return err(409, "stale", "That assistant is no longer available"); this.handoff(t, to, { reason: d.reason, by: p.handle }); }
+    if (yes && a.kind === "handoff") { const t = this.one("select * from tasks where id=?", d.task_id), to = this.one("select * from agents where id=? and enabled=1", d.to); if (!t || !to) return err(409, "stale", "That assistant is no longer available"); await this.handoff(t, to, { reason: d.reason, by: p.handle }); }
     const n = this.one("update approvals set status=?, decided_by=?, decided=? where id=? returning *", yes ? "approved" : "rejected", p.handle, Date.now(), aid)!;
     this.audit(p.handle, "approval." + n.status, a.kind + ":" + a.by); this.emit("approval", this.apprPub(n));
     return ok({ approval: this.apprPub(n) });
@@ -758,8 +763,8 @@ export class Room extends DurableObject<Env> {
     if (a === "room" && m === "GET") { this.markSeen(p.id); return ok({ ...this.context(p.row), recent: this.transcript(int(c.query.limit, 1, 100, 40), MAX_BODY), ledger: this.q("select id,claim,source,note,status from ledger order by updated desc limit 200") }); }
     if (a === "messages" && m === "POST") {
       const l = body.kind === undefined || body.kind === "message" ? detectLimit(String(body.body || ""), Date.now()) : null;
-      if (l && l.confidence >= LIMIT_CONFIDENCE) return this.limited(p.row, l, p.handle);
-      return this.post(p, { ...body, idem: c.idem || body.idempotency_key });
+      if (l && l.confidence >= LIMIT_CONFIDENCE) return await this.limited(p.row, l, p.handle);
+      return await this.post(p, { ...body, idem: c.idem || body.idempotency_key });
     }
     if (a === "docs" && b && m === "GET") { const x = this.one("select * from docs where id=? and archived=0", b); return x ? ok(this.docBody(x)) : err(404, "doc_not_found", "No such document in this room"); }
     if (a === "docs" && b && d === "edit" && m === "POST") {
@@ -774,7 +779,7 @@ export class Room extends DurableObject<Env> {
       return ok({ pending: true, approval: this.apprPub(this.ask("doc_edit", p.handle, { doc_id: b, title: x.title, ops, note: str(body.note, 300) })!) }, 202);
     }
     if (a === "ledger" && m === "POST") return this.upsertLedger(p.handle, body, false);
-    if (a === "limit" && m === "POST") return this.limited(p.row, normalizeLimit(body, Date.now()), p.handle);
+    if (a === "limit" && m === "POST") return await this.limited(p.row, normalizeLimit(body, Date.now()), p.handle);
     if (a === "tasks" && b && d === "fail" && m === "POST") { const t = this.one("select * from tasks where id=? and agent_id=? and status in ('queued','delivered')", b, p.id); if (!t) return err(404, "task_not_open", "This task is not open"); this.failTask(t, str(body.reason, 200) || "failed"); return ok({ ok: true }); }
     if (a === "tasks" && b && d === "stream" && m === "POST") { const t = this.one("select id from tasks where id=? and agent_id=?", b, p.id); if (!t) return err(404, "not_found", "Not found"); this.broadcast({ t: "stream", task_id: b, text: String(body.text || "").slice(0, MAX_BODY) }); return ok({ ok: true }); }
     return err(404, "not_found", "Not found");
@@ -850,13 +855,13 @@ export class Room extends DurableObject<Env> {
       if (rd) for (;;) { const { done, value } = await rd.read(); if (done) break; n += value.length; if (n > 131072) { await rd.cancel(); break; } text += dec.decode(value, { stream: true }); }
     } catch (e: any) { fail = e?.name === "TimeoutError" ? "timeout" : "unreachable"; }
     const cur = this.one("select status from tasks where id=?", t.id); if (!cur || !["queued", "delivered"].includes(cur.status)) return end("done");
-    if (status === 429) { end("limited"); this.limited(a, normalizeLimit({ signal: "http_429", reason: "HTTP 429", retry_after: Number(retryAfter) || undefined, retry_at: Number(retryAfter) ? undefined : retryAfter || undefined }, Date.now()), "webhook"); return; }
+    if (status === 429) { end("limited"); await this.limited(a, normalizeLimit({ signal: "http_429", reason: "HTTP 429", retry_after: Number(retryAfter) || undefined, retry_at: Number(retryAfter) ? undefined : retryAfter || undefined }, Date.now()), "webhook"); return; }
     if (status >= 200 && status < 300) {
       end("done"); const j = json(text, null), said = typeof j === "string" ? j : j && typeof j === "object" ? String(j.body ?? j.text ?? j.reply ?? "") : text;
       if (!said.trim()) return this.setTask(t.id, "delivered", { due: Date.now() + 10 * 6e4 });
-      const l = detectLimit(said, Date.now()); if (l && l.confidence >= LIMIT_CONFIDENCE) { this.limited(a, l, "webhook"); return; }
+      const l = detectLimit(said, Date.now()); if (l && l.confidence >= LIMIT_CONFIDENCE) { await this.limited(a, l, "webhook"); return; }
       const r = j?.kind && KINDS.includes(j.kind) ? { kind: j.kind, body: said.slice(0, MAX_BODY), refs: j.refs } : parseReply(said);
-      const res = this.post({ k: "agent", id: a.id, handle: a.handle, name: a.name, role: "agent", row: a }, { ...r, task_id: t.id, idem: "wh:" + o.id });
+      const res = await this.post({ k: "agent", id: a.id, handle: a.handle, name: a.name, role: "agent", row: a }, { ...r, task_id: t.id, idem: "wh:" + o.id });
       if (res.status >= 400) this.setTask(t.id, "blocked", { error: res.body.error.code }); return;
     }
     const e = fail || `HTTP ${status}`, tries = o.attempts + 1, final = tries > BACKOFF.length || (status >= 300 && status < 500 && status !== 408 && status !== 425);
