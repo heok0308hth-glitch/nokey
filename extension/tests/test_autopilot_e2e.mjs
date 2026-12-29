@@ -348,6 +348,15 @@ if (ans1) {
   check('E6: cancelled task never reached /answer', !s.answers.some((a) => a.taskId === 't_e2e3'), s.answers.map((a) => a.taskId).join(','));
   const st = await stored();
   check('E6: stop alert recorded + schedule cleared', ((st['nokey.state'] && st['nokey.state'].alerts) || []).some((a) => a.kind === 'stopped' && a.code === 'kill_switch') && (await sw.evaluate(() => chrome.alarms.get('nokey-autopilot-tick').then((a) => !a))), JSON.stringify((st['nokey.state'].alerts || []).slice(-1)).slice(0, 160));
+  {
+    const nk = st['nokey.state'] || {};
+    check('E6: STOP clears residual queue/active (no leftover Running state)', Array.isArray(nk.queue) && nk.queue.length === 0 && nk.active === null && Array.isArray(stopRes.state.queue) && stopRes.state.queue.length === 0 && stopRes.state.active === null, JSON.stringify({ phase: nk.phase, queue: nk.queue, active: nk.active }));
+    const ui = await waitFor(async () => {
+      const v = await popup.evaluate(() => ({ rows: document.querySelectorAll('#apQueue .q').length, running: [...document.querySelectorAll('#apQueue .q')].filter((e) => /Running|실행 중/.test(e.textContent)).length, badge: (document.getElementById('apPhase') || {}).getAttribute('data-phase') || '' }));
+      return v.rows === 0 && v.running === 0 && v.badge === 'STOPPED' ? v : null;
+    }, 6000, 200);
+    check('E6: popup after STOP shows Stopped badge and no Running row', !!ui && ui.rows === 0 && ui.running === 0 && ui.badge === 'STOPPED', JSON.stringify(ui || await popup.evaluate(() => ({ rows: document.querySelectorAll('#apQueue .q').length, badge: (document.getElementById('apPhase') || {}).getAttribute('data-phase') }))));
+  }
   await sitePage.evaluate(() => window.__mockSet('slowMode', false));
 }
 

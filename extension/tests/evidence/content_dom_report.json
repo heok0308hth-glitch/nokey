@@ -1,5 +1,5 @@
 {
-  "when": "2026-12-28T23:01:24.005Z",
+  "when": "2026-12-29T07:06:43.495Z",
   "adapterId": "claude",
   "summary": {
     "total": 14,
@@ -50,12 +50,12 @@
     {
       "name": "D4: login page (no composer + sign-in text/url) -> login_required",
       "pass": true,
-      "detail": "{\"ok\":false,\"error\":\"login_required\",\"loginText\":\"/login\",\"loginMatch\":\"url\",\"elapsedMs\":2103}"
+      "detail": "{\"ok\":false,\"error\":\"login_required\",\"loginText\":\"/login\",\"loginMatch\":\"url\",\"elapsedMs\":2102}"
     },
     {
       "name": "D5: blank page -> composer_not_found",
       "pass": true,
-      "detail": "{\"ok\":false,\"error\":\"composer_not_found\",\"elapsedMs\":2102}"
+      "detail": "{\"ok\":false,\"error\":\"composer_not_found\",\"elapsedMs\":2103}"
     },
     {
       "name": "D6: CANCEL_JOB acknowledged",
@@ -65,7 +65,7 @@
     {
       "name": "D6: in-flight job stops with error=cancelled quickly (<3s)",
       "pass": true,
-      "detail": "cancelled after 36ms"
+      "detail": "cancelled after 34ms"
     },
     {
       "name": "D7: broken adapter selectors -> generic fallback still answers",

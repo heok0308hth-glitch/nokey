@@ -432,6 +432,13 @@ async function executeJob(chosen, room, snapshot) {
     await saveCarried(); return;
   }
 
+  // A stop pressed while the carry requests were in flight — leave the tab untouched.
+  if (epoch !== stopEpoch || !enabled) {
+    AP.markCancelled(entry, nowMs());
+    addLog('warn', '즉시 중지로 작업 취소됨');
+    await saveCarried(); return;
+  }
+
   // 4) drive the signed-in AI site tab
   active = { taskId: item.taskId, handle: item.handle, adapterId: item.adapterId, tabId: tab.id, since: nowMs() };
   state.active = clone(active);
@@ -536,9 +543,11 @@ async function emergencyStop() {
   if (active) {
     try { chrome.tabs.sendMessage(active.tabId, { source: 'nokey-assist', type: 'CANCEL_JOB' }); cancelledTab = 1; } catch { /* ignore */ }
   }
+  active = null;
   addAlert({ kind: 'stopped', code: 'kill_switch', text: '즉시 중지됨 — 예약된 확인과 재시도가 모두 멈췄습니다.' });
   addLog('warn', 'Emergency Stop — Auto-Pilot stopped by the user' + (cancelledTab ? ' (in-flight tab job cancelled)' : ''));
   state.enabled = false; state.phase = 'STOPPED'; state.detail = '즉시 중지됨 — 예약된 확인과 재시도가 모두 멈췄습니다.';
+  state.queue = []; state.active = null; // no leftover Running row from the last poll
   state.nextPollAt = 0;
   await pushState();
   return state;
