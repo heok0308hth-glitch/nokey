@@ -18,9 +18,9 @@ npm run deploy
 
 **휴대폰만 있을 때**
 
-1. 이 폴더를 비공개 GitHub 저장소에 올립니다.
+1. 이 폴더를 GitHub 저장소에 올립니다.
 2. Cloudflare 대시보드의 Workers & Pages에서 저장소를 가져옵니다.
-3. 빌드 명령 `npm run build`, 배포 명령 `npx wrangler deploy`를 적고 배포합니다.
+3. 적을 것은 없습니다. 빌드 명령은 비우고 배포 명령은 기본값(`npx wrangler deploy`) 그대로 둡니다. 그 뒤로는 main에 올릴 때마다 배포됩니다.
 
 ## 공개하기 전에
 

@@ -2,6 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "nokey",
   "main": "src/server/index.ts",
+  // 배포 명령 하나(npx wrangler deploy)로 화면까지 묶는다. 저장소를 연결할 때 빌드 명령을 따로 적지 않아도 된다.
+  "build": { "command": "npm run build" },
   // 대시보드에서 넣은 값(로그인 설정 등)을 배포가 지우지 않게 한다.
   "keep_vars": true,
   "compatibility_date": "2026-06-01",
