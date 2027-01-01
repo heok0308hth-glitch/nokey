@@ -151,7 +151,9 @@ export class Desk {
   fail(taskId: string, code: string, fatal = false) {
     const hit = this.stepOf(taskId); this.h.setTask(taskId, "failed", { error: code }); if (!hit || hit.s.status !== "doing" || hit.w.status !== "doing") return; const { w, s } = hit, a = this.h.one("select * from agents where id=? and enabled=1", s.agent);
     if (a && fatal && code !== "removed" && code !== "free_empty") this.mark(a, false); delete s.part; delete s.parts;
-    s.tries++; if (!fatal && a && s.tries < MAX_TRIES) { s.note = code; return this.send(w, s, a); }
+    s.tries++; const down = ["provider_down", "timeout", "model_not_found"].includes(code); if (!fatal && !down && a && s.tries < MAX_TRIES) { s.note = code; return this.send(w, s, a); }
+    // 서로 다른 AI 둘이 같은 까닭으로 아예 답하지 않으면 그쪽 전체가 멈춘 것이다. 나머지를 하나씩 불러 보며 기다리게 하지 않고 이유를 말한다.
+    if (["provider_down", "timeout"].includes(code) && new Set([s.agent, ...w.steps.filter((x) => x.status === "failed" && x.error === code).map((x) => x.agent)]).size >= 2 && !w.steps.some((x) => x.status === "done")) { s.status = "failed"; s.error = code; s.end = Date.now(); for (const x of w.steps) if (x.status === "doing") { x.status = "failed"; x.error = "stopped"; x.end = Date.now(); this.h.setTask(x.task, "cancelled"); } return this.stuck(w, code); }
     const used = new Set(w.steps.filter((x) => x.kind === s.kind && x.pid === s.pid && (s.kind !== "part" || x.status === "failed" || x === s)).map((x) => x.agent)), writer = this.h.one("select * from agents where handle=?", w.writer);
     const sub = ["part", "draft", "review", "revise"].includes(s.kind) ? this.agents().find((x) => this.h.auto(x) && !used.has(x.id) && (s.kind !== "review" || !writer || this.other(x, writer)) && (s.kind !== "draft" || !w.reviewers.includes(x.handle) || w.reviewers.length > 1)) : undefined;
     s.status = "failed"; s.error = code; s.end = Date.now(); this.save(w);
