@@ -7,6 +7,8 @@
   "durable_objects": { "bindings": [
     { "name": "ROOM", "class_name": "Room" }, { "name": "USER", "class_name": "User" }, { "name": "GATE", "class_name": "Gate" }
   ] },
+  // 키 없이 답하는 기본 AI. 하루 무료량은 계정 전체가 나눠 쓰므로 서버가 스스로 상한을 지킨다(src/server/free.ts).
+  "ai": { "binding": "AI" },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "User", "Gate"] }],
   // 자동 요청 기록은 주소를 통째로 남긴다. MCP 주소에는 토큰이 들어 있으므로 끈다. 서버가 직접 쓰는 기록만 남는다.
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },

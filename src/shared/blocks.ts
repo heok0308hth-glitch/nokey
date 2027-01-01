@@ -10,7 +10,7 @@ export type Op =
   | { op: "append"; type?: BlockType; text?: string; after?: string; url?: string; lang?: string; rows?: string[][]; src?: string; done?: boolean }
   | { op: "update"; id: string; text?: string; type?: BlockType; done?: boolean; url?: string }
   | { op: "delete"; id: string }
-  | { op: "markdown"; text: string; after?: string };
+  | { op: "markdown"; text: string; after?: string; first?: boolean };
 
 const ABC = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 export function between(a: string | null, b: string | null): string {
@@ -89,7 +89,7 @@ export function applyOps(d: Y.Doc, ops: Op[]): { ok: boolean; error?: string; to
   const touched: string[] = [];
   for (const o of ops as any[]) {
     if (o?.op === "append") { if (o.type && T(o.type) !== o.type) return { ok: false, error: "invalid_block_type", touched }; touched.push(insert(d, o, o.after)); }
-    else if (o?.op === "markdown") { let a = o.after; for (const b of fromMarkdown(String(o.text || ""))) { a = insert(d, b, a); touched.push(a); } }
+    else if (o?.op === "markdown") { let a = o.after, top = !!o.first; for (const b of fromMarkdown(String(o.text || ""))) { a = insert(d, b, a, top); top = false; touched.push(a); } }
     else if (o?.op === "update") {
       const m = root(d).get(String(o.id)); if (!m) return { ok: false, error: "block_not_found", touched };
       if (o.type) m.set("type", T(o.type));

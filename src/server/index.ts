@@ -1,8 +1,11 @@
 import catalog from "./catalog.json";
 import conformance from "./conformance.json";
 import { mcpOne } from "./mcp";
-import { MODERN_VERSION, MODERN_METHODS, isModern, nameError, versionError } from "./events";
+import { K_CLIENT, MODERN_VERSION, MODERN_METHODS, isModern, nameError, versionError } from "./events";
 import { openapi } from "./openapi";
+import { freeOn, caps, dayOf, FREE } from "./free";
+import { canStoreKeys } from "./model";
+import { GUIDE } from "./guide";
 import { err, json as parse, ok, periodOf, rand, ROOM_RE, sha, str, TOKEN_RE, type Env, type Res } from "./util";
 export { Room } from "./room";
 export { User, Gate } from "./user";
@@ -10,7 +13,7 @@ export { User, Gate } from "./user";
 const VERSION = "2.0.0";
 type Me = { uid: string; name: string; email: string; picture: string; provider: string; session: string };
 
-const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name", "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", "Access-Control-Expose-Headers": "Retry-After, Idempotent-Replayed, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset", "Access-Control-Max-Age": "86400" };
+const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key, X-Nokey-Name, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name", "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS", "Access-Control-Expose-Headers": "Retry-After, Idempotent-Replayed, Mcp-Session-Id, RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset", "Access-Control-Max-Age": "86400" };
 const base = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
 const send = (r: Res, extra: Record<string, string> = {}) => new Response(JSON.stringify(r.body), { status: r.status, headers: { "Content-Type": "application/json; charset=utf-8", ...base, ...r.headers, ...extra } });
 
@@ -35,6 +38,10 @@ async function body(req: Request, max: number): Promise<{ v?: any; no?: Res }> {
   if (!t.trim()) return { v: {} };
   const v = parse(t, undefined); return v === undefined || v === null || typeof v !== "object" ? { no: err(400, "invalid_json", "Body must be JSON") } : { v };
 }
+// 이름은 주소(?name=)나 머리글(X-Nokey-Name)로 댄다. 머리글에는 한글을 %로 바꿔 넣는다.
+const named = (req: Request, url: URL) => { const v = url.searchParams.get("name") || req.headers.get("X-Nokey-Name") || ""; try { return str(decodeURIComponent(v), 40); } catch { return str(v, 40); } };
+// 손님은 계정을 얼마든지 새로 만들 수 있어 기본 AI의 하루 몫은 네트워크마다 센다. 주소는 남기지 않고 날마다 바뀌는 지문만 쓴다.
+const net = async (req: Request) => (await sha([dayOf().slice(0, 7), req.headers.get("x-test-ip") || req.headers.get("CF-Connecting-IP") || "local", "free"].join("|"))).slice(0, 24);
 const sameOrigin = (req: Request) => req.headers.get("Origin") === new URL(req.url).origin;
 const bearer = (req: Request) => (req.headers.get("Authorization") || "").match(/^Bearer\s+(\S+)$/i)?.[1] || "";
 
@@ -49,7 +56,7 @@ export default {
     return res;
   },
 };
-const shape = (p: string[]) => "/" + p.map((x) => (/^(nk[ai]_|[a-z]_[a-f0-9]{12,}|r[a-z0-9]{16}$)/.test(x) || x.length > 24 ? "*" : x)).join("/");
+const shape = (p: string[]) => "/" + p.map((x) => (/^(nk[airw]_|[a-z]_[a-f0-9]{12,}|r[a-z0-9]{16}$)/.test(x) || x.length > 24 ? "*" : x)).join("/");
 
 async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Response> {
   const origin = url.origin, m = req.method;
@@ -62,18 +69,21 @@ async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Res
 
   if (m === "GET" && s.length === 1) {
     if (s[0] === "health") return send(ok({ ok: true, service: "nokey", version: VERSION, supports: ["rest", "openapi-3.1", "mcp-streamable-http", "mcp-sse-notifications", "mcp-long-poll", "mcp-events-sep-3415", "mcp-events-webhook", "webhook-signed", "websocket"] }), cors);
-    if (s[0] === "config") return send(ok({ google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), contact: env.CONTACT_EMAIL || "", operator: env.OPERATOR_NAME || "" }), cors);
+    if (s[0] === "config") return send(ok({ google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET), free: freeOn(env) ? FREE.map((f) => ({ id: f.id, name: f.name, provider: f.provider })) : [], api_keys: canStoreKeys(env), contact: env.CONTACT_EMAIL || "", operator: env.OPERATOR_NAME || "" }), cors);
     if (s[0] === "catalog") return send(ok({ uac: "assistant/v1", assistants: catalog, conformance }), { ...cors, "Cache-Control": "public, max-age=300" });
   }
 
+  if (s[0] === "guide" && m === "GET") return new Response(GUIDE(origin), { headers: { "Content-Type": "text/plain; charset=utf-8", ...base, ...cors } });
+  if (s[0] === "shared" && s[1] && m === "GET") { const hit = s[1].match(TOKEN_RE); if (!hit || hit[1] !== "nkw") return send(err(404, "not_found", "This page does not exist or is no longer shared")); return send(await roomStub(env, hit[2]).peekShare(s[1])); }
+
   // 어시스턴트 창구: 쿠키를 보지 않는다. 방은 토큰에서만 정해진다.
-  if (s[0] === "agent") {
+  if (s[0] === "agent" || s[0] === "chat") {
     const proto = (req.headers.get("Sec-WebSocket-Protocol") || "").split(",").map((x) => x.trim()).find((x) => x.startsWith("bearer."))?.slice(7);
-    const tok = bearer(req) || proto || "", hit = tok.match(TOKEN_RE); if (!hit || hit[1] !== "nka") return send(err(401, "invalid_token", "Send Authorization: Bearer nka_…"), cors);
+    const tok = bearer(req) || proto || "", hit = tok.match(TOKEN_RE); if (!hit || !["nka", "nkr"].includes(hit[1])) return send(err(401, "invalid_token", "Send Authorization: Bearer followed by the room key (nkr_…) or connection token (nka_…)"), cors);
     const room = roomStub(env, hit[2]);
-    if (s[1] === "ws" && req.headers.get("Upgrade") === "websocket") { const h = new Headers(req.headers); h.delete("x-nokey-uid"); h.set("x-nokey-token", tok); return room.fetch(new Request(req.url, { headers: h })); }
+    if (s[1] === "ws" && req.headers.get("Upgrade") === "websocket") { const h = new Headers(req.headers); h.delete("x-nokey-uid"); h.set("x-nokey-token", tok); h.set("x-nokey-as", encodeURIComponent(named(req, url))); return room.fetch(new Request(req.url, { headers: h })); }
     const b = await body(req, 300_000); if (b.no) return send(b.no, cors);
-    return send(await room.api({ auth: { token: tok }, method: m, path: s.slice(1), query: Object.fromEntries(url.searchParams), body: b.v, idem: req.headers.get("Idempotency-Key") || undefined, origin }), cors);
+    return send(await room.api({ auth: { token: tok, as: named(req, url) || str(b.v.name, 40) }, method: m, path: s[0] === "chat" ? ["chat"] : s.slice(1), query: Object.fromEntries(url.searchParams), body: b.v, idem: req.headers.get("Idempotency-Key") || undefined, origin }), cors);
   }
 
   // 사람 창구: 쿠키 세션. 상태를 바꾸는 요청은 같은 사이트에서 온 것만 받는다.
@@ -103,7 +113,9 @@ async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Res
     // PR-3: 이번 달(UTC YYYY-MM) 인계 수·요금제·소프트 한도. 로그인한 사람(Google·손님 공통)만.
     if (m === "GET" && s[1] === "usage" && !s[2]) {
       if (!me) return send({ status: 401, body: { ok: false, error: "auth_required" } });
-      return send(ok(await userStub(env, me.uid).usage(periodOf())));
+      const u = userStub(env, me.uid), x: any = await u.usage(periodOf()), c = caps(env), guest = me.provider === "guest"; if (!freeOn(env)) return send(ok(x));
+      const t = await env.GATE.get(env.GATE.idFromName("free")).today(dayOf(), guest ? "n:" + (await net(req)) : me.uid), max = x.plan === "pro" ? c.all : guest ? c.guest : c.user;
+      return send(ok({ ...x, free: { used: Math.min(1, Math.max(t.mine / max, t.all / c.all)), resets_at: new Date(Date.parse(dayOf()) + 864e5).toISOString() } }));
     }
     if (!me) return send(ok({ me: null }));
     const u = userStub(env, me.uid);
@@ -127,8 +139,8 @@ async function route(req: Request, env: Env, url: URL, p: string[]): Promise<Res
     if (!s[1] && m === "POST") {
       const b = await body(req, 8000); if (b.no) return send(b.no); const g = await gate(req, env, "room", 40, 36e5); if (g) return send(g);
       const x = me ? { me, cookie: undefined } : await guest(b.v.name || (b.v.lang === "ko" ? "나" : "Me")); if ("no" in x && x.no) return send(x.no as Res); const u = userStub(env, x.me!.uid);
-      if ((await u.count()) >= 50) return send(err(409, "too_many_rooms", "You can own up to 50 rooms"));
-      const id = "r" + rand(8), title = str(b.v.title, 80) || str(b.v.goal, 40) || (b.v.lang === "ko" ? "새 방" : "New room"); const r: Res = await roomStub(env, id).init({ id, uid: x.me!.uid, name: x.me!.name, title, goal: str(b.v.goal, 1000), lang: b.v.lang });
+      if ((await u.count()) >= 50 && !(await u.isPro())) return send(err(409, "too_many_rooms", "You can own up to 50 rooms"));
+      const id = "r" + rand(8), title = str(b.v.title, 80) || str(b.v.goal, 40) || (b.v.lang === "ko" ? "새 방" : "New room"); const r: Res = await roomStub(env, id).init({ id, uid: x.me!.uid, name: x.me!.name, title, goal: str(b.v.goal, 1000), lang: b.v.lang, net: await net(req) });
       await u.addRoom(id, title, "owner"); return send(r, x.cookie ? { "Set-Cookie": x.cookie } : {});
     }
     if (s[1]) {
@@ -153,20 +165,23 @@ async function mcp(req: Request, env: Env, origin: string, p: string[]): Promise
   // GET + Accept: text/event-stream → 새 메시지·작업을 JSON-RPC 알림으로 미는 SSE 스트림(MCP Streamable HTTP 선택 기능).
   if (req.method === "GET") {
     if (!(req.headers.get("Accept") || "").toLowerCase().includes("text/event-stream")) return send(err(405, "method_not_allowed", "POST JSON-RPC to this address, or GET it with Accept: text/event-stream for notifications"), { ...cors, Allow: "POST, GET" });
-    if (!hit0 || hit0[1] !== "nka") return send(err(401, "invalid_token", "Use the full connection address from the room, or send Authorization: Bearer nka_…"), cors);
-    const h = new Headers(req.headers); h.delete("x-nokey-uid"); h.set("x-nokey-token", tok0);
+    if (!hit0 || !["nka", "nkr"].includes(hit0[1])) return send(err(401, "invalid_token", "Use the full connection address from the room, or send Authorization: Bearer nka_…"), cors);
+    const h = new Headers(req.headers); h.delete("x-nokey-uid"); h.set("x-nokey-token", tok0); h.set("x-nokey-as", encodeURIComponent(mcpName(req, p)));
     return roomStub(env, hit0[2]).fetch(new Request(req.url, { method: "GET", headers: h }));
   }
   if (req.method !== "POST") return send(err(405, "method_not_allowed", "This MCP server answers POST with JSON; GET with Accept: text/event-stream opens the notification stream"), { ...cors, Allow: "POST, GET" });
-  const tok = tok0, hit = hit0; if (!hit || hit[1] !== "nka") return send(err(401, "invalid_token", "Use the full connection address from the room, or send Authorization: Bearer nka_…"), cors);
+  const tok = tok0, hit = hit0; if (!hit || !["nka", "nkr"].includes(hit[1])) return send(err(401, "invalid_token", "Use the full connection address from the room, or send Authorization: Bearer nka_…"), cors);
   const v = req.headers.get("Mcp-Protocol-Version"); if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return send(err(400, "bad_version", "Unsupported MCP-Protocol-Version"), cors);
   const t = await req.text(); if (t.length > 300_000) return send(err(413, "too_large", "Request is too large"), cors);
   const r = parse(t, undefined); if (r === undefined) return send({ status: 400, body: { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } } }, cors);
-  const room = roomStub(env, hit[2]), call = (c: any) => room.api({ auth: { token: tok }, query: {}, body: {}, ...c, idem: c.body?.idempotency_key, origin });
+  let as = hit[1] === "nkr" ? mcpName(req, p) : "", session = "";
+  // 이름을 따로 대지 않은 AI는 연결할 때 밝힌 앱 이름을 쓴다. 상태가 없는 서버라 이름을 세션 번호에 담아 돌려준다.
+  if (hit[1] === "nkr" && !as) { const one = Array.isArray(r) ? r.find((x: any) => x?.method === "initialize") || r[0] : r, c = one?.params?.clientInfo || one?.params?._meta?.[K_CLIENT]; as = str(c?.title || c?.name || "assistant", 40); session = "nks_" + hexOf(as); }
+  const room = roomStub(env, hit[2]), call = (c: any) => room.api({ auth: { token: tok, as }, query: {}, body: {}, ...c, idem: c.body?.idempotency_key, origin });
   // SEP-3415: events/stream 은 방 DO가 SSE 응답 스트림을 직접 연다(메모리의 실시간 이벤트 허브와 이어져야 하므로).
   if (!Array.isArray(r) && r && typeof r === "object" && r.method === "events/stream") {
     const pre = modernPre(r, req.headers); if (pre) return pre;
-    const h = new Headers(req.headers); h.delete("x-nokey-uid"); h.set("x-nokey-token", tok); h.set("x-nokey-events", "1");
+    const h = new Headers(req.headers); h.delete("x-nokey-uid"); h.set("x-nokey-token", tok); h.set("x-nokey-events", "1"); h.set("x-nokey-as", encodeURIComponent(as));
     return room.fetch(new Request(req.url, { method: "POST", headers: h, body: t }));
   }
   const list = Array.isArray(r) ? r.slice(0, 20) : [r], outs: any[] = []; let status = 200;
@@ -174,7 +189,12 @@ async function mcp(req: Request, env: Env, origin: string, p: string[]): Promise
   const hdrs = { version: req.headers.get("Mcp-Protocol-Version"), method: req.headers.get("Mcp-Method"), name: req.headers.get("Mcp-Name") };
   for (const one of list) { const x = await mcpOne(one, call, hdrs); if (x.out) outs.push(x.out); if (x.status) status = x.status; }
   if (!outs.length) return new Response(null, { status: 202, headers: cors });
-  return send({ status: Array.isArray(r) ? 200 : status, body: Array.isArray(r) ? outs : outs[0] }, cors);
+  return send({ status: Array.isArray(r) ? 200 : status, body: Array.isArray(r) ? outs : outs[0] }, session ? { ...cors, "Mcp-Session-Id": session } : cors);
+}
+const hexOf = (s: string) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
+function mcpName(req: Request, p: string[]): string {
+  const u = named(req, new URL(req.url)); if (u) return u; if (p[2]) try { return str(decodeURIComponent(p[2]), 40); } catch { return ""; }
+  const h = (req.headers.get("Mcp-Session-Id") || "").match(/^nks_((?:[0-9a-f]{2}){1,160})$/); return h ? str(new TextDecoder().decode(Uint8Array.from(h[1].match(/../g)!, (x) => parseInt(x, 16))), 40) : "";
 }
 
 // 2026-07-28 현대 요청(요청별 _meta): Streamable HTTP 헤더-본문 검증(-32020/-32022, 미지원 메서드 404).
@@ -210,7 +230,7 @@ async function google(req: Request, env: Env, url: URL, step?: string): Promise<
   const idt = String(((await r.json()) as any).id_token || "").split(".")[1] || "", c = parse(new TextDecoder().decode(Uint8Array.from(atob(idt.replace(/-/g, "+").replace(/_/g, "/")), (x) => x.charCodeAt(0))), null);
   if (!c || c.aud !== env.GOOGLE_CLIENT_ID || !["https://accounts.google.com", "accounts.google.com"].includes(c.iss) || c.nonce !== nonce || !(c.exp * 1000 > Date.now()) || !c.sub) return fail("failed");
   const uid = "u_" + (await sha("google:" + c.sub)).slice(0, 32), u = userStub(env, uid), old = await whoami(req, env);
-  const v = await u.open({ uid, name: c.name || String(c.email || "").split("@")[0], email: c.email, picture: String(c.picture || "").startsWith("https://") ? c.picture : "", provider: "google" }, req.headers.get("User-Agent") || "");
+  const v = await u.open({ uid, name: c.name || String(c.email || "").split("@")[0], email: c.email, verified: c.email_verified === true || c.email_verified === "true" || /@gmail\.com$/i.test(String(c.email || "")), picture: String(c.picture || "").startsWith("https://") ? c.picture : "", provider: "google" }, req.headers.get("User-Agent") || "");
   // 손님으로 만들던 방을 그대로 계정으로 옮긴다.
   if (old && old.provider === "guest" && old.uid !== uid) { const g = userStub(env, old.uid); for (const room of (await g.me()).rooms) { const role = await roomStub(env, room.id).rebind(old.uid, uid); if (role) await u.addRoom(room.id, room.title, role); } await u.adoptUsage(await g.exportUsage()); await g.wipe(); }
   return go(decodeURIComponent(back || "%2F"), [clear, setCookie(req, "nk", v, 60 * 86400)]);

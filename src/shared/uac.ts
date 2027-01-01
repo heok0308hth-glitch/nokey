@@ -4,7 +4,7 @@ import { safeUrl } from "./safe";
 
 export const KINDS = ["message", "proposal", "attack", "evidence", "decision", "question"] as const;
 export type Kind = (typeof KINDS)[number];
-export const TRANSPORTS = ["mcp", "rest", "webhook", "runner", "api", "manual"] as const;
+export const TRANSPORTS = ["mcp", "rest", "webhook", "runner", "api", "free", "manual"] as const;
 export type Transport = (typeof TRANSPORTS)[number];
 export const SIGNALS = ["http_429", "text", "usage_field", "reported", "silence"] as const;
 export type Signal = (typeof SIGNALS)[number];

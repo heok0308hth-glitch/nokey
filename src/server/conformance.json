@@ -110,6 +110,18 @@
    "L2": true,
    "L3": null
   },
+  "openrouter": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
+  "custom-api": {
+   "L0": true,
+   "L1": true,
+   "L2": true,
+   "L3": null
+  },
   "ollama": {
    "L0": true,
    "L1": true,

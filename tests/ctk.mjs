@@ -14,7 +14,7 @@ try {
   let pending = null; const hk = await hook((q, r, b) => { pending = JSON.parse(b); r.end(JSON.stringify({ text: reply(pending.task.body) })); }); const long = "가나다 😀 ```js\nlet a=1\n``` ".repeat(150).slice(0, 5900), reply = (b) => (b.includes("long") ? long : "KIND: evidence\nBODY: ok\nREFS: https://example.com");
   for (const m of list) {
     const u = new User(m.id); await u.room("CTK", { lang: "ko" }); const bk = await u.agent("backup", { provider: "ctk" }); await agent(bk.token, "GET", "/inbox"); let l1 = [], l2 = [];
-    for (const r of m.routes) {
+    for (const r of m.routes.filter((x) => x.via !== "api")) { // 키로 부르는 길은 tests/work.mjs가 본다
       const h = m.handle.slice(0, 20) + "-" + r.via, a = await u.agent(m.name, { handle: h, via: r.via, provider: m.provider, manifest_id: m.id, ...(r.via === "webhook" ? { webhook_url: hk.url } : {}) }), open = async () => (await u.state()).tasks.filter((t) => t.agent_id === a.id && ["queued", "delivered"].includes(t.status)); let sock;
       if (r.via === "runner") { sock = new WebSocket(BASE.replace("http", "ws") + "/v1/agent/ws", ["nokey.v1", "bearer." + a.token]); sock.inbox = []; sock.onmessage = (e) => { const j = JSON.parse(e.data); if (j.t === "task") sock.inbox.push(j.task); }; await new Promise((ok) => (sock.onopen = ok)); }
       const mcp = async (name, args) => (await (await fetch(`${BASE}/mcp/${a.token}`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).json()).result;

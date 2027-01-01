@@ -14,7 +14,7 @@ export function report(title) { console.log(`\n${title}: ${pass}/${pass + fail} 
 
 export async function server(vars = {}) {
   const v = Object.entries({ DEV_LOCAL: "1", ...vars }).flatMap(([k, x]) => ["--var", `${k}:${x}`]);
-  const p = spawn("npx", ["wrangler", "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", mkdtempSync(join(tmpdir(), "nk-")), "--log-level", process.env.LOG || "error", ...v], { stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const p = spawn("npx", ["wrangler", "dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", mkdtempSync(join(tmpdir(), "nk-")), "--log-level", process.env.LOG || "error", ...v], { stdio: ["ignore", "pipe", "pipe"], detached: true });
   let log = ""; p.stdout.on("data", (d) => { log += d; if (process.env.LOG) process.stdout.write(d); }); p.stderr.on("data", (d) => { log += d; if (process.env.LOG) process.stderr.write(d); });
   for (let i = 0; i < 80; i++) { await sleep(500); try { if ((await fetch(BASE + "/v1/health")).ok) return { log: () => log, stop: () => { try { process.kill(-p.pid, "SIGTERM"); } catch {} } }; } catch {} }
   console.error(log); throw new Error("server did not start");

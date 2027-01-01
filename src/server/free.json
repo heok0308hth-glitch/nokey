@@ -1,0 +1,5 @@
+[
+  { "id": "gemma", "name": "Gemma", "provider": "Google", "model": "@cf/google/gemma-4-26b-a4b-it", "in": 9.091, "out": 27.273, "extra": { "chat_template_kwargs": { "enable_thinking": false } } },
+  { "id": "glm", "name": "GLM", "provider": "Z.ai", "model": "@cf/zai-org/glm-4.7-flash", "in": 5.5, "out": 36.4, "extra": { "chat_template_kwargs": { "enable_thinking": false } } },
+  { "id": "oss", "name": "GPT-OSS", "provider": "OpenAI", "model": "@cf/openai/gpt-oss-20b", "in": 18.182, "out": 27.273, "extra": { "reasoning_effort": "low" } }
+]

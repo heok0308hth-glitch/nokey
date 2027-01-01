@@ -1,8 +1,8 @@
 export type Row = Record<string, any>;
 export type Env = {
-  ROOM: any; USER: any; GATE: any; ASSETS: Fetcher;
+  ROOM: any; USER: any; GATE: any; ASSETS: Fetcher; AI?: { run(model: string, body: any): Promise<any> };
   GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; CONTACT_EMAIL?: string; OPERATOR_NAME?: string;
-  DEV_LOCAL?: string; KEY_SECRET?: string; PRO_ACCOUNTS?: string; MODEL_BASE?: string; GOOGLE_AUTH_URL?: string; GOOGLE_TOKEN_URL?: string;
+  DEV_LOCAL?: string; KEY_SECRET?: string; PRO_ACCOUNTS?: string; MODEL_BASE?: string; FREE_BASE?: string; FREE_DAILY?: string; FREE_USER_DAILY?: string; FREE_GUEST_DAILY?: string; GOOGLE_AUTH_URL?: string; GOOGLE_TOKEN_URL?: string;
 };
 export type Res = { status: number; body: any; headers?: Record<string, string> };
 export const ok = (body: any, status = 200): Res => ({ status, body });
@@ -24,8 +24,8 @@ export const b64 = {
   enc(u: Uint8Array) { let s = ""; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); },
   dec(s: string) { return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); },
 };
-// 방 주소가 토큰 안에 들어 있어 전역 조회표가 필요 없다: nka_<방>_<비밀값>. nka는 AI 하나, nkr는 방의 API 키(여러 AI가 이름을 대고 쓴다), nki는 초대.
-export const TOKEN_RE = /^(nka|nki|nkr)_(r[a-z0-9]{16})_([a-f0-9]{48})$/;
+// 방 주소가 토큰 안에 들어 있어 전역 조회표가 필요 없다: nka_<방>_<비밀값>. nka는 AI 하나, nkr는 방의 API 키(여러 AI가 이름을 대고 쓴다), nki는 초대, nkw는 보기 전용 공유 글.
+export const TOKEN_RE = /^(nka|nki|nkr|nkw)_(r[a-z0-9]{16})_([a-f0-9]{48})$/;
 export const ROOM_RE = /^r[a-z0-9]{16}$/;
 // 월간 집계 구간: UTC 기준 YYYY-MM (예: 2026-12)
 export const periodOf = (t: number = Date.now()): string => new Date(t).toISOString().slice(0, 7);

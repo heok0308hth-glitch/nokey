@@ -29,8 +29,9 @@ export class User extends DurableObject<Env> {
   }
   private q(s: string, ...a: any[]): Row[] { return !this.made ? [] : this.sql.exec(s, ...a).toArray() as Row[]; }
 
-  async open(p: { uid: string; name: string; email?: string; picture?: string; provider: string }, ua: string): Promise<string> {
+  async open(p: { uid: string; name: string; email?: string; picture?: string; provider: string; verified?: boolean }, ua: string): Promise<string> {
     const now = Date.now(); if (!this.made) this.schema();
+    this.q("delete from settings where k='email_ok'"); if (p.verified && p.email) this.q("insert into settings(k,v) values('email_ok',?)", p.email);
     this.q("insert into profile values(?,?,?,?,?,?) on conflict(uid) do update set email=excluded.email, picture=excluded.picture", p.uid, str(p.name, 40) || "Guest", p.email || "", p.picture || "", p.provider, now);
     const s = rand(32);
     this.q("delete from sessions where expires<?", now);
@@ -69,8 +70,9 @@ export class User extends DurableObject<Env> {
   setPlan(plan: string) { if (!this.made) this.schema(); this.q("insert into settings(k,v) values('plan',?) on conflict(k) do update set v=excluded.v", str(plan, 20) || "free"); }
   usage(period: string) {
     if (!this.made) this.schema();
-    const plan = this.plan(), handoffs = this.handoffs(period), limit = PLAN_LIMITS[plan] ?? FREE_MONTHLY_HANDOFF_LIMIT;
+    const pro = this.isPro(), plan = pro ? "pro" : this.plan(), handoffs = this.handoffs(period), limit = PLAN_LIMITS[plan] ?? FREE_MONTHLY_HANDOFF_LIMIT;
     const pi = this.q("select created_at from pro_waitlist limit 1")[0];
+    if (pro) return { plan, period, handoffs, limit: null, remaining: null, soft_limit_reached: false, pro_interest: !!pi, pro_interest_at: pi ? Number(pi.created_at) : null };
     return { plan, period, handoffs, limit, remaining: Math.max(0, limit - handoffs), soft_limit_reached: handoffs >= limit, pro_interest: !!pi, pro_interest_at: pi ? Number(pi.created_at) : null };
   }
   // ───────── Pro 출시 알림 신청 (PR-4). 결제·가격·자동 승급 없음. 이 계정 DO에 신청 사실만 남긴다.
@@ -87,8 +89,15 @@ export class User extends DurableObject<Env> {
   adoptUsage(d: { usage?: Row[]; events?: Row[]; waitlist?: Row[] }) {
     if (!this.made) this.schema();
     for (const e of (d?.events || []).slice(0, 5000)) if (PERIOD_RE.test(String(e.period)) && e.idem) this.q("insert or ignore into usage_events(period, idem, at) values(?,?,?)", e.period, str(e.idem, 200), Number(e.at) || Date.now());
-    for (const u of d?.usage || []) if (PERIOD_RE.test(String(u.period))) this.q("insert into usage(period, handoffs) values(?,?) on conflict(period) do update set handoffs=handoffs+excluded.handoffs", u.period, Number(u.handoffs) || 0);
-    for (const w of (d?.waitlist || []).slice(0, 20)) if (w?.uid) this.q("insert or ignore into pro_waitlist(uid, email, note, created_at) values(?,?,?,?)", String(w.uid), str(w.email, 200), str(w.note, 500), Number(w.created_at) || Date.now());
+    // 합계는 옮겨 온 기록에서 다시 센다. 더하기만 하면 같은 일을 두 번 센다.
+    for (const u of d?.usage || []) if (PERIOD_RE.test(String(u.period))) { const n = Number(this.q("select count(*) n from usage_events where period=?", u.period)[0]?.n || 0); this.q("insert into usage(period, handoffs) values(?,?) on conflict(period) do update set handoffs=max(handoffs,excluded.handoffs)", u.period, n || Number(u.handoffs) || 0); }
+    for (const w of (d?.waitlist || []).slice(0, 20)) if (w?.uid) this.q("insert or ignore into pro_waitlist(uid, email, note, created_at) values(?,?,?,?)", String(w.uid), str(w.email || this.q("select email from profile limit 1")[0]?.email, 200), str(w.note, 500), Number(w.created_at) || Date.now());
+  }
+  // ───────── 무제한 Pro. 대상 계정은 배포 환경의 비밀값(PRO_ACCOUNTS)에만 있다. 이메일은 Google이 확인해 준 것만 인정한다.
+  isPro(): boolean {
+    const want = String(this.env.PRO_ACCOUNTS || "").split(/[,\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean); if (!want.length || !this.made) return false;
+    const p = this.q("select uid,email,provider from profile limit 1")[0]; if (!p || p.provider !== "google") return false;
+    return want.includes(String(p.uid).toLowerCase()) || (!!p.email && this.q("select v from settings where k='email_ok'")[0]?.v === p.email && want.includes(String(p.email).toLowerCase()));
   }
   async wipe() { await this.ctx.storage.deleteAll(); this.made = false; }
 }
@@ -96,6 +105,16 @@ export class User extends DurableObject<Env> {
 // 로그인 전에도 걸리는 IP 단위 제한. 방·손님 계정을 무한히 만드는 것을 막는다.
 export class Gate extends DurableObject<Env> {
   private hits: number[] = [];
+  // ───────── 기본 AI의 하루 몫. 모든 방이 이 객체 하나("free")를 거치므로 합계를 넘길 수 없다.
+  private spent(day: string, k: string): number { return Number(this.ctx.storage.sql.exec("select n from spend where day=? and k=?", day, k).toArray()[0]?.n || 0); }
+  private put(day: string, k: string, d: number) { this.ctx.storage.sql.exec("insert into spend values(?,?,?) on conflict(day,k) do update set n=max(0,n+?)", day, k, Math.max(0, d), d); }
+  reserve(day: string, who: string, n: number, mine: number, all: number): { ok: boolean; why?: string } {
+    this.ctx.storage.sql.exec("create table if not exists spend(day text, k text, n integer, primary key(day,k))"); this.ctx.storage.sql.exec("delete from spend where day<?", day);
+    if (this.spent(day, "*") + n > all) return { ok: false, why: "free_all" }; if (this.spent(day, who) + n > mine) return { ok: false, why: "free_mine" };
+    this.put(day, "*", n); this.put(day, who, n); return { ok: true };
+  }
+  settle(day: string, who: string, d: number, floor = 0) { if (!this.ctx.storage.sql.exec("select 1 from sqlite_master where name='spend'").toArray().length) return; this.put(day, "*", d); this.put(day, who, d); if (floor > this.spent(day, "*")) this.put(day, "*", floor - this.spent(day, "*")); }
+  today(day: string, who: string): { mine: number; all: number } { if (!this.ctx.storage.sql.exec("select 1 from sqlite_master where name='spend'").toArray().length) return { mine: 0, all: 0 }; return { mine: this.spent(day, who), all: this.spent(day, "*") }; }
   async pass(max: number, windowMs: number): Promise<number> {
     const now = Date.now(); this.hits = this.hits.filter((t) => now - t < windowMs);
     if (this.hits.length >= max) return Math.ceil((this.hits[0] + windowMs - now) / 1000);

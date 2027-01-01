@@ -97,6 +97,23 @@
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
     }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://api.anthropic.com/v1",
+     "format": "messages",
+     "auth": "x-api-key",
+     "headers": {
+      "anthropic-version": "2023-06-01"
+     },
+     "keys": "https://platform.claude.com/settings/keys"
+    }
    }
   ],
   "checked": "2026-12-28"
@@ -195,6 +212,19 @@
     "note": {
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://api.x.ai/v1",
+     "format": "chat",
+     "keys": "https://console.x.ai/"
     }
    }
   ],
@@ -316,6 +346,19 @@
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
     }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://api.openai.com/v1",
+     "format": "chat",
+     "keys": "https://platform.openai.com/api-keys"
+    }
    }
   ],
   "checked": "2026-12-28"
@@ -346,6 +389,19 @@
     "note": {
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://generativelanguage.googleapis.com/v1beta/openai",
+     "format": "chat",
+     "keys": "https://aistudio.google.com/apikey"
     }
    }
   ],
@@ -396,18 +452,51 @@
   ],
   "always_on": true,
   "capabilities": {
-   "tools": false,
+   "tools": true,
    "multi_turn": true,
    "attachments": false,
    "stream": false
   },
   "routes": [
    {
+    "via": "mcp",
+    "status": "experimental",
+    "note": {
+     "en": "If your Muse account can add a custom MCP connector",
+     "ko": "Muse 계정에서 커스텀 MCP 커넥터를 추가할 수 있다면"
+    },
+    "setup": {
+     "en": [
+      "Open the connector settings in Muse",
+      "Add a custom connector and paste the address",
+      "Tell Muse: check NOKEY for my tasks"
+     ],
+     "ko": [
+      "Muse에서 커넥터 설정을 연다",
+      "커스텀 커넥터 추가에 주소를 붙여넣는다",
+      "Muse에게 'NOKEY에서 내 요청 확인해줘'라고 말한다"
+     ]
+    }
+   },
+   {
     "via": "manual",
     "status": "manual",
     "note": {
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://api.meta.ai/v1",
+     "format": "chat",
+     "keys": "https://dev.meta.ai/"
     }
    }
   ],
@@ -503,6 +592,24 @@
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
     }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://api.perplexity.ai",
+     "format": "chat",
+     "models": [
+      "sonar",
+      "sonar-pro",
+      "sonar-reasoning-pro"
+     ],
+     "keys": "https://www.perplexity.ai/account/api/keys"
+    }
    }
   ],
   "checked": "2026-12-28"
@@ -551,6 +658,19 @@
     "note": {
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://api.mistral.ai/v1",
+     "format": "chat",
+     "keys": "https://console.mistral.ai/api-keys"
     }
    }
   ],
@@ -619,6 +739,19 @@
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
     }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://api.deepseek.com/v1",
+     "format": "chat",
+     "keys": "https://platform.deepseek.com/api_keys"
+    }
    }
   ],
   "checked": "2026-12-28"
@@ -657,6 +790,19 @@
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
     }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+     "format": "chat",
+     "keys": "https://modelstudio.console.alibabacloud.com/"
+    }
    }
   ],
   "checked": "2026-12-28"
@@ -686,6 +832,19 @@
     "note": {
      "en": "Share the task, then bring the reply back",
      "ko": "요청을 공유하고 답을 가져와 붙인다"
+    }
+   },
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://api.moonshot.ai/v1",
+     "format": "chat",
+     "keys": "https://platform.moonshot.ai/console/api-keys"
     }
    }
   ],
@@ -766,6 +925,76 @@
    }
   ],
   "checked": "2026-12-28"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "openrouter",
+  "name": "OpenRouter",
+  "handle": "router",
+  "provider": "custom",
+  "search": [
+   "오픈라우터",
+   "open router",
+   "api"
+  ],
+  "always_on": true,
+  "capabilities": {
+   "tools": false,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Calls this company's API with your own key. Your account there is billed",
+     "ko": "내 API 키로 이 회사를 바로 부른다. 요금은 그 회사의 내 계정에서 나간다"
+    },
+    "api": {
+     "base": "https://openrouter.ai/api/v1",
+     "format": "chat",
+     "keys": "https://openrouter.ai/settings/keys"
+    }
+   }
+  ],
+  "checked": "2027-01-01"
+ },
+ {
+  "uac": "assistant/v1",
+  "id": "custom-api",
+  "name": "Other API",
+  "handle": "api",
+  "provider": "custom",
+  "search": [
+   "api",
+   "키",
+   "직접",
+   "key"
+  ],
+  "always_on": true,
+  "capabilities": {
+   "tools": false,
+   "multi_turn": true,
+   "attachments": false,
+   "stream": false
+  },
+  "routes": [
+   {
+    "via": "api",
+    "status": "experimental",
+    "note": {
+     "en": "Any https address that speaks the OpenAI chat format",
+     "ko": "OpenAI 형식으로 답하는 https 주소라면 어디든"
+    },
+    "api": {
+     "base": "",
+     "format": "chat"
+    }
+   }
+  ],
+  "checked": "2027-01-01"
  },
  {
   "uac": "assistant/v1",
