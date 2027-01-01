@@ -1,7 +1,7 @@
 import { memo } from "preact/compat";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { MAX_BODY } from "../shared/uac";
-import { ago, clock, t } from "./i18n";
+import { ago, clock, refill, t } from "./i18n";
 import { Markdown } from "./md";
 import { laneX, rail, X0, Y, type Cell } from "./rail";
 import { api, copy, run, toast, type Agent, type Msg, type RoomStore, type Task } from "./store";
@@ -97,7 +97,7 @@ function Notices({ s }: { s: RoomStore }) {
   const n = s.notice, g = s.room.guards, edit = s.canEdit();
   return <div class="notes">
     {s.approvals.map((a) => <div class="note ask" key={a.id}><p>{a.kind === "handoff" ? t("a_handoff", { a: a.by, b: a.data.to_handle, r: a.data.reason }) : t("a_doc", { a: a.by, t: a.data.title })}</p>{a.kind === "doc_edit" && <><pre class="digest">{(a.data.ops || []).map((o: any) => (o.op === "delete" ? "− " + o.id : o.op === "update" ? "± " : "+ ") + (o.text || o.url || "")).join("\n").slice(0, 1500)}</pre>{a.data.note && <p class="sub">{a.data.note}</p>}</>}{edit && <div class="row"><button type="button" class="btn sm pri" onClick={() => run(() => api("POST", s.path("/approvals/" + a.id), { approve: true }))}>{t(a.kind === "handoff" ? "moveIt" : "approve")}</button><button type="button" class="btn sm ghost" onClick={() => run(() => api("POST", s.path("/approvals/" + a.id), { approve: false }))}>{t(a.kind === "handoff" ? "keepIt" : "decline")}</button></div>}</div>)}
-    {n && !g.stopped && <div class="note"><p>{t("n_" + n.reason, { h: n.handle })}</p><div class="row">{n.reason === "max_turns" && edit && <button type="button" class="btn sm" onClick={() => run(async () => { await api("POST", s.path("/continue"), {}); s.notice = null; s.bump(); })}>{t("n_goOn")}</button>}<button type="button" class="btn sm ghost" onClick={() => { s.notice = null; s.bump(); }}>{t("close")}</button></div></div>}
+    {n && !g.stopped && <div class="note"><p>{t("n_" + n.reason, { h: n.handle, t: refill() })}</p><div class="row">{n.reason === "max_turns" && edit && <button type="button" class="btn sm" onClick={() => run(async () => { await api("POST", s.path("/continue"), {}); s.notice = null; s.bump(); })}>{t("n_goOn")}</button>}<button type="button" class="btn sm ghost" onClick={() => { s.notice = null; s.bump(); }}>{t("close")}</button></div></div>}
     {g.stopped && <div class="note stop"><p>{t("paused")}</p>{s.owner() && <button type="button" class="btn sm" onClick={() => run(() => api("PATCH", s.path("/guards"), { stopped: false }))}>{t("resume")}</button>}</div>}
   </div>;
 }

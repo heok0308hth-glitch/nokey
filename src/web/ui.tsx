@@ -11,7 +11,8 @@ export const Icon = ({ n, s = 20 }: { n: string; s?: number }) => <svg class="ic
 export const IconBtn = ({ n, label, onClick, cls = "", disabled }: { n: string; label: string; onClick: (e: any) => void; cls?: string; disabled?: boolean }) => <button type="button" class={"ib " + cls} aria-label={label} title={label} onClick={onClick} disabled={disabled}><Icon n={n} /></button>;
 
 // 역 번호판처럼 생긴 참여자 표지. 색은 회사가 아니라 이 방에서 받은 노선 번호로 정해진다.
-export function Station({ name, line, s = 28, ring }: { name: string; line: number; s?: number; ring?: string }) { const ch = [...name.trim()][0]?.toUpperCase() || "?"; return <span class={`st ${line < 0 ? "lu" : "l" + (line % 8)} ${ring || ""}`} style={{ width: s + "px", height: s + "px", fontSize: s * 0.44 + "px" }} aria-hidden="true">{ch}</span>; }
+// 영문 이름은 두 글자. 첫 글자만 쓰면 Gemma, GLM, GPT가 모두 G가 된다
+export function Station({ name, line, s = 28, ring }: { name: string; line: number; s?: number; ring?: string }) { const n = name.trim(), ch = /^[a-z]{2}/i.test(n) ? n[0].toUpperCase() + n[1] : [...n][0]?.toUpperCase() || "?"; return <span class={`st ${line < 0 ? "lu" : "l" + (line % 8)} ${ring || ""}`} style={{ width: s + "px", height: s + "px", fontSize: s * (ch.length > 1 ? 0.37 : 0.44) + "px" }} aria-hidden="true">{ch}</span>; }
 
 export function status(a: Agent, busy: string | null): string { return !a.enabled ? "off" : a.status === "limited" ? "limited" : a.status === "error" ? "error" : a.status === "invited" ? "invited" : a.via === "runner" && a.online === false ? "offline" : busy === "delivered" && a.via !== "manual" ? "working" : busy === "queued" ? "queued" : "ready"; }
 

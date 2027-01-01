@@ -39,7 +39,7 @@ export function UsageBody({ usage, register }: { usage: Usage; register: Registe
   if (usage.plan === "pro") return <><div class="kv"><span>{t("usagePlan")}</span><b>{t("plan_pro")}</b></div><div class="kv"><span>{t("usageUsedLabel")}</span><b>{usage.handoffs}</b></div>{usage.free && <Free f={usage.free} />}</>;
   const send = async () => { setBusy(true); await register(note); setBusy(false); };
   return <>{usage.free && <Free f={usage.free} />}<div class="kv"><span>{t("usagePeriod")}</span><b>{usage.period}</b></div>
-    <div class="kv"><span>{t("usagePlan")}</span><b>{usage.plan === "free" ? t("plan_free") : usage.plan}</b></div>
+    <div class="kv"><span>{t("usagePlan")}</span><b>{t("plan_" + usage.plan)}</b></div>
     <div class="kv"><span>{t("usageUsedLabel")}</span><b>{usage.handoffs} / {usage.limit}</b></div>
     <div class="meter" role="meter" aria-valuenow={usage.handoffs} aria-valuemin={0} aria-valuemax={usage.limit || undefined} aria-label={t("usageUsedLabel")}><i style={{ width: pct + "%" }} /></div>
     <p class="sub">{t("usageLeft", { n: usage.remaining })}</p>
