@@ -316,7 +316,7 @@ function plan_q_state(carried, now) {
   check('M1: MV3 manifest with service worker + alarms', manifest.manifest_version === 3 && manifest.background?.service_worker === 'background.js' && manifest.permissions.includes('alarms'));
   check('M1: keeps scripting/storage/activeTab, adds no "tabs" permission', ['scripting', 'storage', 'activeTab'].every((p) => manifest.permissions.includes(p)) && !manifest.permissions.includes('tabs'));
   check('M2: optional host permissions only (no silent broad host_permissions/content_scripts)', !manifest.host_permissions && !manifest.content_scripts && manifest.optional_host_permissions.includes('https://*/*') && manifest.optional_host_permissions.includes('http://localhost/*') && manifest.optional_host_permissions.includes('http://127.0.0.1/*'));
-  check('M2: version bumped to 2.1.0', manifest.version === '2.1.0', manifest.version);
+  check('M2: version bumped to 2.2.0', manifest.version === '2.2.0', manifest.version);
 
   const runtimeFiles = ['background.js', 'content.js', 'popup.js', 'popup.html', 'manifest.json', 'lib/core.js', 'lib/autopilot.js'];
   const texts = Object.fromEntries(runtimeFiles.map((f) => [f, fs.readFileSync(path.join(ROOT, f), 'utf8')]));

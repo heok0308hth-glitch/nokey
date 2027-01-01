@@ -30,7 +30,7 @@
   function uniq(list) { return list.filter(function (x, i) { return list.indexOf(x) === i; }); }
 
   // Mask anything that looks like a NOKEY credential before it reaches a log line.
-  var SECRET_RE = /\b(nka_|nki_|nk_[a-z]_|dt_inv_|dt_agt_|dt_own_|rc_)[A-Za-z0-9_-]{2,}/g;
+  var SECRET_RE = /\b(nka_|nki_|nkr_|nkw_|nks_|whsec_|sk-|nk_[a-z]_|dt_inv_|dt_agt_|dt_own_|rc_)[A-Za-z0-9_-]{2,}/g;
   function redactSecrets(text) {
     return String(text == null ? '' : text).replace(SECRET_RE, function (m, p) { return p + '[redacted]'; });
   }
@@ -153,6 +153,8 @@
       if (!a || a.via !== 'manual' || !a.enabled) return;
       if (OPEN.indexOf(t.status) < 0) return;
       var entry = carried[t.id] || null;
+      // The room put the same task back in the queue after this entry was closed: it is a new request.
+      if (entry && (entry.state === 'done' || entry.state === 'cancelled') && t.status === 'queued' && Number(t.updated) > (entry.lastAt || 0)) entry = null;
       var bind = bindings[bindingKey(snapshot.room.id, a.id)] || {};
       var res = resolveAdapterFor(a, o.registry, bind);
       var item = {
@@ -315,7 +317,7 @@
     if (status === 401 || status === 403) return { action: 'login', code: info.code || 'signed_out', message: info.message, delayMs: 60000, needsHuman: true };
     if (status === 404) return { action: 'drop', code: info.code || 'not_found', message: info.message, delayMs: 0, needsHuman: false };
     if (status === 409) return { action: 'no_retry', code: info.code || 'conflict', message: info.message, delayMs: 0, needsHuman: true };
-    if (status === 400 || status === 413) return { action: 'no_retry', code: info.code || 'bad_request', message: info.message, delayMs: 0, needsHuman: true };
+    if (status === 400 || status === 413 || status === 422) return { action: 'no_retry', code: info.code || 'bad_request', message: info.message, delayMs: 0, needsHuman: true };
     if (status >= 500) return { action: 'retry', code: info.code || 'server_error', message: info.message, delayMs: Math.max(ra, 60000), needsHuman: false };
     return { action: 'retry', code: info.code || ('http_' + status), message: info.message, delayMs: Math.max(ra, 30000), needsHuman: false };
   }

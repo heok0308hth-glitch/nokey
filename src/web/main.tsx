@@ -1,12 +1,14 @@
 import { render } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { fromMarkdown } from "../shared/blocks";
+import { keyOf } from "../shared/work";
 import { AddAgent } from "./agents";
-import { Chat, Rail } from "./chat";
+import { Carry, Chat } from "./chat";
 import { Docs } from "./doc";
 import { ago, clock, errText, lang, setLang, t } from "./i18n";
 import { Facts, RoomPanel } from "./panels";
-import { api, ls, onToast, RoomStore, run, toast, useSub, type Msg } from "./store";
+import { api, ls, onToast, RoomStore, run, toast, useSub, type Msg, type Task } from "./store";
+import { Ask, Paper, SharedPage, WorkPane } from "./work";
 import { Confirm, confirmBox, Field, Icon, IconBtn, Seg, Sheet, Station, status } from "./ui";
 import { SoftLimitNotice, UsageBadge, UsageBody, UsageSheet, useUsage } from "./usage";
 
@@ -20,18 +22,19 @@ function App() {
   nav = setPath; useEffect(() => { const f = () => setPath(location.pathname); addEventListener("popstate", f); return () => removeEventListener("popstate", f); }, []);
   useEffect(() => { let i: any; onToast((s) => { setMsg(s); clearTimeout(i); i = setTimeout(() => setMsg(""), 3200); }); const why = new URLSearchParams(location.search).get("login"); if (why) { toast(t("l_" + why)); history.replaceState(null, "", location.pathname); } void api("GET", "/config").then(setCfg).catch(() => {}); void api("GET", "/catalog").then((r) => setCat(r.assistants)).catch(() => {}); }, []);
   const reload = () => api("GET", "/me").then((r) => setMe(r)).catch(() => setMe((m: any) => m ?? { me: null })); useEffect(() => { void reload(); }, [path.startsWith("/r/")]);
-  const r = path.match(/^\/r\/(r[a-z0-9]{16})$/)?.[1], i = path.match(/^\/i\/([\w]+)$/)?.[1];
-  const page = r ? <Room key={r} id={r} catalog={catalog} me={me} /> : i ? <Invite token={i} me={me} /> : path === "/share" ? <Share me={me} /> : me === undefined ? null : <Home data={me} cfg={cfg} reload={reload} relang={(l) => { setLang(l); re((n) => n + 1); }} />;
+  const r = path.match(/^\/r\/(r[a-z0-9]{16})$/)?.[1], i = path.match(/^\/i\/([\w]+)$/)?.[1], sh = path.match(/^\/s\/(nkw_\w+)$/)?.[1];
+  const page = r ? <Room key={r} id={r} catalog={catalog} me={me} cfg={cfg} /> : sh ? <SharedPage token={sh} logo={<Logo />} /> : i ? <Invite token={i} me={me} /> : path === "/share" ? <Share me={me} /> : me === undefined ? null : <Home data={me} cfg={cfg} reload={reload} relang={(l) => { setLang(l); re((n) => n + 1); }} />;
   return <>{page}<Confirm /><div class={"toast" + (msg ? " on" : "")} role="status">{msg}</div></>;
 }
 
 // ───────── 첫 화면
 const Logo = () => <span class="logo"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path class="ln lu" d="M8 4v24" /><path class="ln l0" d="M8 8c0 8 10 4 10 12v8" /><circle class="ring l0" cx="18" cy="21" r="5" /><circle class="dot l1" cx="18" cy="21" r="2.2" /></svg>NOKEY</span>;
 function Home({ data, cfg, reload, relang }: { data: any; cfg: any; reload: () => void; relang: (l: "ko" | "en") => void }) {
-  const [goal, setGoal] = useState(""), [busy, setBusy] = useState(false), [acct, setAcct] = useState(false), [usg, setUsg] = useState(false), rooms: any[] = data.rooms || [], me = data.me;
+  const [busy, setBusy] = useState(false), [acct, setAcct] = useState(false), [usg, setUsg] = useState(false), rooms: any[] = data.rooms || [], me = data.me;
   const { usage, register } = useUsage(!!me);
-  const open = async () => { setBusy(true); const r = await run(() => api("POST", "/rooms", { goal: goal.trim(), title: goal.trim().slice(0, 40), lang })); setBusy(false); if (r) go("/r/" + r.room.id); };
-  const form = <form class="new" onSubmit={(e) => { e.preventDefault(); void open(); }}><textarea class="in" rows={2} value={goal} maxLength={1000} aria-label={t("goalPh")} placeholder={t("goalEx")} onInput={(e) => setGoal(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); void open(); } }} /><button class="btn pri big" disabled={busy}>{t(busy ? "starting" : "start")}</button></form>;
+  // 방을 여는 것과 일을 맡기는 것을 한 번에 한다. 일을 시작하지 못해도 방은 열리고, 이유는 그 화면이 말한다.
+  const open = async (goal: string, o: any) => { setBusy(true); const r = await run(() => api("POST", "/rooms", { goal, title: goal.slice(0, 40), lang })); if (r && o) await run(() => api("POST", `/rooms/${r.room.id}/works`, { goal, mode: o.mode })); setBusy(false); if (r) go("/r/" + r.room.id); };
+  const form = <Ask onSend={open} busy={busy} big onRoom={(g) => void open(g, null)} />;
   return <div class="home"><header><Logo /><div class="h-r">{me ? <>{usage && <UsageBadge usage={usage} onClick={() => setUsg(true)} />}<button type="button" class="btn sm ghost" onClick={() => setAcct(true)}>{me.name}</button></> : cfg.google && <a class="btn sm" href="/auth/google">{t("google")}</a>}</div></header>
     <main>{usage?.soft_limit_reached && <SoftLimitNotice usage={usage} register={register} />}{rooms.length === 0 ? <div class="hero"><div><h1>{t("slogan")}</h1><p class="lead">{t("lede")}</p>{form}<p class="sub">{!me && t("noLogin")}</p></div><Figure /></div>
       : <div class="mine"><h1>{t("yourRooms")}</h1><ul>{rooms.map((r) => <li><button type="button" onClick={() => go("/r/" + r.id)}><b>{r.title}</b><span>{t("r_" + r.role)}</span><time>{ago(r.at)}</time></button></li>)}</ul><h2>{t("newRoom")}</h2>{form}</div>}</main>
@@ -40,10 +43,10 @@ function Home({ data, cfg, reload, relang }: { data: any; cfg: any; reload: () =
     {usg && usage && <UsageSheet usage={usage} register={register} onClose={() => setUsg(false)} />}</div>;
 }
 function Prefs({ relang }: { relang: (l: "ko" | "en") => void }) { const [th, setTh] = useState(ls.get("nk.theme") || "auto"); return <div class="prefs"><Seg label={t("theme")} value={th} onChange={(v) => { setTh(v); ls.set("nk.theme", v === "auto" ? null : v); applyTheme(); }} options={[["auto", t("auto")], ["light", t("light")], ["dark", t("dark")]]} /><Seg label={t("lang")} value={lang} onChange={relang} options={[["ko", "한국어"], ["en", "English"]]} /></div>; }
-// 첫 화면의 그림은 실제 대화 화면과 같은 Rail 부품으로 그린다.
+// 첫 화면의 그림은 실제 완성본과 같은 부품으로 그린다.
 function Figure() {
-  const x = 28, rows: [any, string, string, boolean?][] = [[{ dot: 13, line: -1, segs: [{ x, kind: "out", from: 13, line: 0, dash: false }] }, t("figYou"), t("figAsk")], [{ dot: x, line: 0, swap: 1, segs: [{ x, kind: "swap-in", line: 0 }, { x, kind: "swap-out", line: 1, dash: false }] }, "", t("figMove"), true], [{ dot: x, line: 1, segs: [{ x, kind: "in", line: 1 }] }, "Grok", t("figDone")]];
-  return <figure class="fig"><ol class="line">{rows.map(([c, n, b, sw], i) => <li class={"m" + (sw ? " swap" : "")} style={{ paddingLeft: "46px" }}><Rail c={c} w={46} first={!i} /><div class="m-b">{n && <div class="m-h"><b class={i ? "c-l1" : ""}>{n}</b></div>}<p class={sw ? "swap-t" : ""}>{b}</p></div></li>)}</ol><figcaption>{t("figCap")}</figcaption></figure>;
+  const b = (id: string, type: any, text: string) => ({ id, type, text }) as any, blocks = [b("a", "h2", t("fg1")), b("b", "p", t("fg2")), b("c", "p", t("fg3")), b("d", "p", t("fg4"))], n: Record<string, [string, number]> = { a: ["Gemma", 0], b: ["GLM", 1], c: ["GPT-OSS", 2] }, mark = (x: any, by: string[]) => [keyOf(x), { by }];
+  return <figure class="fig"><Paper blocks={blocks} who={(h) => ({ name: n[h][0], line: n[h][1] })} w={{ marks: Object.fromEntries([mark(blocks[1], ["b", "c"]), mark(blocks[2], ["b"]), mark(blocks[3], ["b"])]), findings: [{ n: 1, by: ["b"], quote: t("fg3"), problem: t("fgP"), fix: "", said: "fix", answer: t("fgA"), why: t("fgW"), state: "fixed", at: keyOf(blocks[2]) }, { n: 2, by: ["c"], quote: t("fg4"), problem: t("fgQ"), fix: "", said: "keep", answer: t("fgK"), why: "", state: "split", at: keyOf(blocks[3]) }] }} /><figcaption>{t("figCap")}</figcaption></figure>;
 }
 function Account({ data, cfg, usage, register, reload, onClose }: { data: any; cfg: any; usage: any; register: (note?: string) => Promise<boolean>; reload: () => void; onClose: () => void }) {
   const [name, setName] = useState(data.me.name), guest = data.me.provider === "guest", inapp = /; wv\)|FBAN|FBAV|Instagram|KAKAOTALK|Line\//i.test(navigator.userAgent);
@@ -68,9 +71,9 @@ function Share({ me }: { me: any }) {
 }
 
 // ───────── 방
-type Tab = "chat" | "doc" | "facts" | "room";
-function Room({ id, catalog, me }: { id: string; catalog: any[]; me: any }) {
-  const s = useMemo(() => new RoomStore(id), [id]), [tab, setTab] = useState<Tab>("chat"), [doc, setDoc] = useState<string | null>(null), [add, setAdd] = useState(false), [usg, setUsg] = useState(false); useSub(s);
+type Tab = "work" | "chat" | "doc" | "facts" | "room";
+function Room({ id, catalog, me, cfg }: { id: string; catalog: any[]; me: any; cfg: any }) {
+  const s = useMemo(() => new RoomStore(id), [id]), [carry, setCarry] = useState<Task | null>(null), [tab0, setTab] = useState<Tab | null>(null), [doc, setDoc] = useState<string | null>(null), [add, setAdd] = useState(false), [usg, setUsg] = useState(false); useSub(s);
   const signed = !!me?.me, { usage, refresh, register } = useUsage(signed), handoffs = s.messages.filter((m) => m.kind === "handoff").length;
   useEffect(() => { if (signed) refresh(); }, [handoffs, signed]);
   useEffect(() => {
@@ -84,15 +87,16 @@ function Room({ id, catalog, me }: { id: string; catalog: any[]; me: any }) {
   const busy = (aid: string) => { const l = [...s.tasks.values()].filter((x) => x.agent_id === aid); return l.some((x) => x.status === "delivered") ? "delivered" : l.some((x) => x.status === "queued") ? "queued" : null; };
   const toDoc = (m: Msg) => run(async () => { const d = s.docs.find((x) => x.id === doc) || s.docs[0], ops = [{ op: "append", type: m.kind === "decision" ? "callout" : "h3", text: m.kind === "decision" ? m.body : m.name }, ...(m.kind === "decision" ? [] : fromMarkdown(m.body).map((b) => ({ op: "append", ...b })))].map((o) => ({ ...o, src: m.id })); if (d) await api("PATCH", s.path("/docs/" + d.id), { ops }); else await api("POST", s.path("/docs"), { title: m.name, markdown: m.body }); toast(t("toDocDone")); });
   const jump = (mid: string, did?: string) => { if (did) { setDoc(did); setTab("doc"); return; } setTab("chat"); setTimeout(() => { const e = document.getElementById(mid); if (!e) return; e.scrollIntoView({ block: "center" }); e.classList.add("hit"); setTimeout(() => e.classList.remove("hit"), 1600); }, 60); };
-  const side: Exclude<Tab, "chat"> = tab === "chat" ? "doc" : tab, tabs: [Tab, string][] = [["chat", "chat"], ["doc", "doc"], ["facts", "fact"], ["room", "gear"]], pend = s.openTasks().filter((x) => s.agent(x.agent_id)?.via === "manual" || ["failed", "limited"].includes(x.status)).length + s.approvals.length;
+  const tab: Tab = tab0 || (s.works.length || !s.messages.length ? "work" : "chat"), side: Exclude<Tab, "chat"> = tab === "chat" ? "work" : tab, tabs: [Tab, string][] = [["work", "work"], ["chat", "chat"], ["doc", "doc"], ["facts", "fact"], ["room", "gear"]], pend = s.openTasks().filter((x) => s.agent(x.agent_id)?.via === "manual" || ["failed", "limited"].includes(x.status)).length + s.approvals.length;
   return <div class={"app t-" + tab}>
     <header class="top"><IconBtn n="back" label={t("home")} onClick={() => go("/")} /><div class="top-t"><h1>{s.room.title}</h1><p>{s.room.goal}</p></div><div class="top-r">{usage && <UsageBadge usage={usage} onClick={() => setUsg(true)} short />}{s.canEdit() && !s.room.guards.stopped && <button type="button" class="btn sm stop-b" onClick={() => run(() => api("PATCH", s.path("/guards"), { stopped: true }))}><Icon n="stop" s={16} />{t("pause")}</button>}</div>
       <div class="riders">{s.agents.map((a) => { const st = status(a, busy(a.id)); return <button type="button" class={"rider s-" + st} onClick={() => { if (a.enabled && s.canEdit()) { setTab("chat"); setTimeout(() => dispatchEvent(new CustomEvent("nk:mention", { detail: a.handle })), 30); } else setTab("room"); }}><Station name={a.name} line={a.line} s={26} ring={st} /><span><b>{a.name}</b><small>{t("s_" + st)}</small></span></button>; })}{s.canEdit() && <button type="button" class="rider plus" onClick={() => setAdd(true)}><span class="st plus"><Icon n="plus" s={16} /></span><span><b>{t("addAi")}</b></span></button>}</div>
       {s.state === "offline" && <p class="off" role="status">{t("offline")}</p>}</header>
     {usage?.soft_limit_reached && <SoftLimitNotice usage={usage} register={register} />}
-    <main class="body"><Chat s={s} active={tab === "chat"} catalog={catalog} onAdd={() => setAdd(true)} onDoc={toDoc} /><div class="side"><nav class="tabs3">{tabs.slice(1).map(([k]) => <button type="button" aria-current={side === k} class={side === k ? "on" : ""} onClick={() => setTab(k)}>{t(k)}</button>)}</nav>{side === "doc" ? <Docs s={s} cur={doc} setCur={setDoc} /> : side === "facts" ? <Facts s={s} /> : <RoomPanel s={s} catalog={catalog} onAdd={() => setAdd(true)} onJump={jump} />}</div></main>
+    <main class="body"><Chat s={s} active={tab === "chat"} catalog={catalog} onAdd={() => setAdd(true)} onDoc={toDoc} /><div class="side"><nav class="tabs3">{tabs.filter(([k]) => k !== "chat").map(([k]) => <button type="button" aria-current={side === k} class={side === k ? "on" : ""} onClick={() => setTab(k)}>{t(k)}</button>)}</nav>{side === "work" ? <WorkPane s={s} onAdd={() => setAdd(true)} onCarry={setCarry} onDoc={(d) => { setDoc(d); setTab("doc"); }} /> : side === "doc" ? <Docs s={s} cur={doc} setCur={setDoc} /> : side === "facts" ? <Facts s={s} /> : <RoomPanel s={s} cfg={cfg} catalog={catalog} onAdd={() => setAdd(true)} onJump={jump} />}</div></main>
     <nav class="tabs" aria-label={t("room")}>{tabs.map(([k, i]) => <button type="button" aria-current={tab === k} class={tab === k ? "on" : ""} onClick={() => setTab(k)}><Icon n={i} s={22} /><span>{t(k)}</span>{k === "chat" && pend > 0 && tab !== "chat" && <i class="badge">{pend}</i>}</button>)}</nav>
-    {add && <AddAgent s={s} catalog={catalog} onClose={() => setAdd(false)} />}
+    {carry && s.agent(carry.agent_id) && <Carry s={s} task={carry} agent={s.agent(carry.agent_id)!} man={catalog.find((c) => c.id === s.agent(carry.agent_id)!.manifest_id)} onClose={() => setCarry(null)} />}
+    {add && <AddAgent s={s} cfg={cfg} catalog={catalog} onClose={() => setAdd(false)} />}
     {usg && usage && <UsageSheet usage={usage} register={register} onClose={() => setUsg(false)} />}
   </div>;
 }

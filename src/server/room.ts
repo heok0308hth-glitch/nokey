@@ -90,7 +90,7 @@ export class Room extends DurableObject<Env> {
     q: (s, ...a) => this.q(s, ...a), one: (s, ...a) => this.one(s, ...a), get: (k) => this.get(k), emit: (t, d) => this.emit(t, d), audit: (a, b, c) => this.audit(a, b, c),
     say: (uid, body, meta) => { const m = this.one("select * from members where uid=?", uid)!, r = this.one("insert into messages(id,who,author,handle,name,kind,body,refs,meta,created) values(?,'human',?,?,?,'message',?,'[]',?,?) returning *", id("m_"), uid, m.handle, m.name, body, JSON.stringify(meta), Date.now())!; this.emit("message", this.msgPub(r)); return r; },
     task: (mid, a, step) => this.newTask(mid, a, undefined, step), setTask: (t, s, x) => this.setTask(t, s, x), newDoc: (t, by, b) => this.newDoc(t, by, b), editDoc: (d, ops, by) => this.editDoc(d, ops, by),
-    blocks: (d) => (this.one("select 1 from docs where id=? and archived=0", d) ? readBlocks(this.ydoc(d)) : null), auto: (a) => this.awake(a),
+    blocks: (d) => (this.one("select 1 from docs where id=? and archived=0", d) ? readBlocks(this.ydoc(d)) : null), auto: (a) => this.atOnce(a),
     material: () => this.q("select claim,source from ledger where status='verified' order by updated desc limit 20").map((f) => `- ${f.claim}${f.source ? ` (${f.source})` : ""}`).join("\n"),
   });
 
@@ -389,6 +389,7 @@ export class Room extends DurableObject<Env> {
       if (d === "token" && m === "DELETE") { this.q("delete from tokens where agent_id=?", g.id); this.q("delete from models where agent_id=?", g.id); this.cutOff(g.id, "Access revoked"); this.audit(p.handle, "agent.revoke", g.handle); this.q("update agents set status='invited' where id=?", g.id); this.emitAgent(g.id); return ok({ revoked: true }); }
       if (d === "key" && m === "POST") return await this.changeKey(p, g, body);
       if (d === "limit" && m === "POST") return this.limited(g, normalizeLimit({ ...body, confidence: 1 }, Date.now()), p.handle);
+      if (d === "check" && m === "POST") return await this.ping(g);
       if (d === "ready" && m === "POST") { this.q("update agents set status='ready', retry_at=null, last_error=null where id=?", g.id); this.emitAgent(g.id); return ok({ agent: this.agentPub(this.one("select * from agents where id=?", g.id)!) }); }
     }
     if (a === "tasks" && b) {
@@ -602,6 +603,8 @@ export class Room extends DurableObject<Env> {
     const g = this.guards(); if (!to.length && m.kind !== "handoff" && (g.free || (g.reply && p.k === "user")) && !(said.size && p.k === "user")) this.passTurn(m);
   }
   // 자유 대화: 아무도 부르지 않은 글은 지금 답할 수 있는 다음 AI가 이어받는다. 이어 말하기 횟수, 토큰 예산, 멈춤이 그대로 적용된다.
+  // 맡긴 일을 저절로 줄 수 있는 AI: 지금 부르면 바로 듣는 쪽만. 몇 분 전에 다녀간 AI에게 맡기면 일이 그 자리에서 멈춘다.
+  private atOnce(a: Row): boolean { return this.awake(a) && (["api", "free", "webhook", "runner"].includes(a.via) || this.waiters.some((w) => w.agent === a.id)); }
   private awake(a: Row): boolean { return !!a.enabled && a.status === "ready" && (["api", "free", "webhook"].includes(a.via) || (a.via === "runner" ? this.ctx.getWebSockets("agent:" + a.id).length > 0 : a.via !== "manual" && Date.now() - (a.last_seen || 0) < AWAKE_MS)); }
   private passTurn(m: Row) {
     const list = this.q("select * from agents where enabled=1 order by pos"), i = list.findIndex((a) => a.id === m.author), next = [...list.slice(i + 1), ...list.slice(0, Math.max(0, i))].find((a) => a.id !== m.author && this.awake(a)); if (!next) return;
@@ -816,7 +819,7 @@ export class Room extends DurableObject<Env> {
     if (!this.one("select 1 from agents where id=? and enabled=1", p.id)) return { status: "idle", queued: 0, pending_tasks: 0, waited_ms: Date.now() - t0, next_action: "The owner turned this assistant off." };
     const queued = this.q("select * from tasks where agent_id=? and status='queued' order by created limit 20", p.id), again = this.dropped(p);
     if (this.nudged.size > 500) this.nudged.clear(); for (const t of [...queued, ...again]) this.nudged.set(t.id, Date.now());
-    const items = [...again, ...queued].map((t) => { if (t.status === "queued") this.setTask(t.id, "delivered", { due: Date.now() + 30 * 6e4 }); const { prompt: _p, ...i } = this.item(p.row, t); return { ...i, status: "delivered" }; });
+    const items = [...again, ...queued].map((t) => { if (t.status === "queued") this.setTask(t.id, "delivered", { due: Date.now() + (this.desk.owns(t.id) ? 10 : 30) * 6e4 }); const { prompt: _p, ...i } = this.item(p.row, t); return { ...i, status: "delivered" }; });
     const msgs = this.unreadFor(p);
     this.markSeen(p.id);
     const info = this.pendingInfo(p.id), active = items.length > 0 || msgs.length > 0;
@@ -1377,7 +1380,7 @@ export class Room extends DurableObject<Env> {
     if (a === "chat" && !b) return await this.chat(p, c);
     if (a === "inbox" && m === "GET") {
       const all = c.query.status === "all", rows = this.q(all ? "select * from tasks where agent_id=? order by created desc limit 50" : "select * from tasks where agent_id=? and status in ('queued','delivered') order by created limit 20", p.id);
-      const items = rows.map((t) => { if (t.status === "queued") this.setTask(t.id, "delivered", { due: Date.now() + 30 * 6e4 }); const { prompt: _p, ...i } = this.item(p.row, t); return { ...i, status: t.status === "queued" ? "delivered" : t.status }; });
+      const items = rows.map((t) => { if (t.status === "queued") this.setTask(t.id, "delivered", { due: Date.now() + (this.desk.owns(t.id) ? 10 : 30) * 6e4 }); const { prompt: _p, ...i } = this.item(p.row, t); return { ...i, status: t.status === "queued" ? "delivered" : t.status }; });
       this.markSeen(p.id);
       return ok({ count: items.length, tasks: items, context: this.context(p.row), how_to_reply: "Post a message with task_id set to the task you are answering." });
     }
@@ -1439,7 +1442,7 @@ export class Room extends DurableObject<Env> {
     let rows = after === null ? this.q("select * from messages where who<>'system' order by seq desc limit 20").reverse() : fresh();
     const t0 = Date.now(); while (!rows.length && after !== null && Date.now() - t0 < wait * 1000) { if ((await this.awaitMessage(p.id, wait * 1000 - (Date.now() - t0))) !== "woken") { if (this.made) rows = fresh(); break; } rows = fresh(); }
     if (!this.made || !this.one("select 1 from agents where id=? and enabled=1", p.id)) return err(403, "agent_off", "The owner turned this assistant off");
-    for (const t of this.q("select * from tasks where agent_id=? and status='queued'", p.id)) this.setTask(t.id, "delivered", { due: Date.now() + 30 * 6e4 });
+    for (const t of this.q("select * from tasks where agent_id=? and status='queued'", p.id)) this.setTask(t.id, "delivered", { due: Date.now() + (this.desk.owns(t.id) ? 10 : 30) * 6e4 });
     this.markSeen(p.id); const g = this.guards(), calls = new Set(this.q("select message_id from tasks where agent_id=? and status='delivered'", p.id).map((t) => t.message_id));
     return ok({ you: "@" + p.handle, room: { title: this.get("title"), goal: this.get("goal"), language: this.get("lang") }, people: this.q("select handle from members").map((x) => "@" + x.handle), assistants: this.q("select handle from agents where enabled=1").map((x) => "@" + x.handle), ...(sent ? { sent } : {}),
       messages: rows.map((m) => ({ seq: m.seq, id: m.id, from: "@" + m.handle, person: m.who === "human", text: m.body, ...(calls.has(m.id) ? { for_you: true } : {}) })), ...(this.stepsFor(p.row) as any), next_after: rows.at(-1)?.seq ?? after ?? 0, turns_left: Math.max(0, g.max_turns - this.turns(g)),
@@ -1543,14 +1546,30 @@ export class Room extends DurableObject<Env> {
     if (mine) { const m = /\((\w+)\)/.exec(res.body.error.message)?.[1]; return this.desk.fail(t.id, res.body.error.code === "bad_format" ? m || "format" : res.body.error.code, res.body.error.code !== "bad_format"); }
     this.setTask(t.id, res.body.error.code === "repeat" ? "failed" : "blocked", { error: res.body.error.code });
   }
+  // 사람이 눌렀을 때만 실제로 한 번 불러 본다. 기본 AI는 하루 몫을, 키로 붙인 AI는 그 키를 아주 조금 쓴다.
+  private pinged = new Map<string, number>();
+  private async ping(a: Row): Promise<Res> {
+    const at = Date.now(), out = (ok: boolean, code = "") => { if (this.made && !["limit", "free_mine", "free_all"].includes(code)) { this.q("update agents set status=?, last_error=? where id=? and status in ('ready','error')", ok ? "ready" : "error", ok ? null : code, a.id); this.emitAgent(a.id); } return { ok, code, ms: Date.now() - at }; }, done = (r: any) => ({ status: 200, body: r }) as Res;
+    if (a.status === "limited" && (a.retry_at || 0) > at) return done({ ok: false, code: a.last_error || "limit", retry_at: a.retry_at, ms: 0 }); if (!["free", "api"].includes(a.via)) return done({ ok: a.status === "ready", code: a.status === "ready" ? "seen" : a.status, seen: a.last_seen || null, ms: 0 });
+    if (at - (this.pinged.get(a.id) || 0) < 20_000) return err(429, "rate_limited", "Wait a moment before checking again"); this.pinged.set(a.id, at); const ask = "Reply with the number only: 1+1";
+    if (a.via === "free") {
+      const fm = freeModel(a.manifest_id); if (!fm || !freeOn(this.env)) return done(out(false, "free_off")); const s = await this.spender(), hold = cost(fm, 40, 200), got = await s.gate.reserve(s.day, s.who, hold, s.max, s.all); if (!got.ok) { this.restFree(got.why); return done({ ok: false, code: got.why, retry_at: nextDay(), ms: 0 }); }
+      const r = await callFree(this.env, fm, ask, 200); await s.gate.settle(s.day, s.who, (r.ok ? r.neurons : 0) - hold, 0); if (!this.made) return err(404, "not_found", "Not found"); if (!r.ok && r.code === "free_empty") { this.restFree("free_all"); return done({ ok: false, code: "free_all", retry_at: nextDay(), ms: 0 }); } return done(out(r.ok, r.ok ? "" : r.code));
+    }
+    const md = this.one("select * from models where agent_id=?", a.id), api = md && apiFor(a.manifest_id, md.base, this.env).api, key = md && (await unseal(this.env, this.get("id"), a.id, md.key_enc)); if (!md || !api || !key) return done(out(false, "key_missing"));
+    const bad = await this.checkOutboundTarget(api.base); if (bad) return done(out(false, bad === "dns_unavailable" ? "unreachable" : "bad_address")); const r = await callModel(api, key, md.model, ask); if (!this.made) return err(404, "not_found", "Not found"); return done(out(r.ok, r.ok ? "" : r.code));
+  }
+  private async spender() {
+    const owner = this.ownerUid() || "", lim = caps(this.env), pro = owner && (await this.env.USER.get(this.env.USER.idFromName(owner)).isPro()), guest = owner.startsWith("g_");
+    return { gate: this.env.GATE.get(this.env.GATE.idFromName("free")), day: dayOf(), who: guest ? "n:" + (this.get("net") || owner) : owner, max: pro ? lim.all : guest ? lim.guest : lim.user, all: lim.all };
+  }
   // 기본 AI. 부르기 전에 오늘 몫에서 먼저 잡아 두고, 실제 쓴 만큼으로 고친다.
   private async ringFree(o: Row, a: Row, t: Row, end: (s: string, e?: string | null) => void) {
     const fm = freeModel(a.manifest_id), step = this.desk.stepOf(t.id), max = step ? OUT_MAX[step.s.kind] : FREE_OUT, prompt = this.prompt(a, t, true);
     if (!fm || !freeOn(this.env)) { end("dead", "free_off"); return this.failTask(t, "free_off"); }
-    const gate = this.env.GATE.get(this.env.GATE.idFromName("free")), hold = cost(fm, estimateTokens(prompt) * 1.15, max), owner = this.ownerUid() || "", day = dayOf(), lim = caps(this.env), pro = owner && (await this.env.USER.get(this.env.USER.idFromName(owner)).isPro()); if (!this.made) return;
-    const guest = owner.startsWith("g_"), who = guest ? "n:" + (this.get("net") || owner) : owner, got = await gate.reserve(day, who, hold, pro ? lim.all : guest ? lim.guest : lim.user, lim.all); if (!this.made) return;
+    const { gate, day, who, max: mine, all } = await this.spender(), hold = cost(fm, estimateTokens(prompt) * 1.15, max), got = await gate.reserve(day, who, hold, mine, all); if (!this.made) return;
     if (!got.ok) { end("limited", got.why); return this.restFree(got.why); }
-    this.setTask(t.id, "delivered", { due: Date.now() + CALL_LEASE_MS }); const r = await callFree(this.env, fm, prompt, max); await gate.settle(day, who, (r.ok ? r.neurons : r.code === "empty_reply" ? hold : 0) - hold, !r.ok && r.code === "free_empty" ? lim.all : 0); if (!this.made) return;
+    this.setTask(t.id, "delivered", { due: Date.now() + CALL_LEASE_MS }); const r = await callFree(this.env, fm, prompt, max); await gate.settle(day, who, (r.ok ? r.neurons : r.code === "empty_reply" ? hold : 0) - hold, !r.ok && r.code === "free_empty" ? all : 0); if (!this.made) return;
     const g = this.one("select * from agents where id=?", a.id), cur = this.one("select status from tasks where id=?", t.id); if (!g || !cur || !["queued", "delivered"].includes(cur.status)) return end("done");
     if (!r.ok) {
       if (r.code === "free_empty") { end("limited", r.code); return this.restFree("free_all"); }
@@ -1574,7 +1593,7 @@ export class Room extends DurableObject<Env> {
     const names: Record<string, { name: string; provider: string }> = {}, blocks = readBlocks(this.ydoc(doc.id)), snap = this.desk.pub(w) as Work; for (const h of [w.writer, ...w.reviewers, ...w.steps.map((s) => s.who)]) { const g = this.one("select name,provider from agents where handle=?", h); names[h] = { name: g?.name || h, provider: g?.provider || "" }; }
     // 사람 이름은 공유 글에 싣지 않는다.
     const people = new Set(this.q("select handle from members").map((x) => x.handle)), hide = (h: string) => (people.has(h) ? "person" : h);
-    const data = { title: w.title, lang: this.get("lang"), at: Date.now(), blocks, work: { writer: snap.writer, reviewers: snap.reviewers, findings: snap.findings.map((f) => ({ ...f, by: f.by.map(hide), ruled_by: f.ruled_by ? "person" : undefined })), marks: Object.fromEntries(Object.entries(snap.marks).map(([k, m]) => [k, { by: m.by.map(hide) }])) }, names };
+    const data = { title: w.title, lang: this.get("lang"), at: Date.now(), blocks, work: { writer: snap.writer, reviewers: snap.reviewers, findings: snap.findings.filter((f) => !f.ask).map((f) => ({ ...f, by: f.by.map(hide), ruled_by: f.ruled_by ? "person" : undefined })), marks: Object.fromEntries(Object.entries(snap.marks).map(([k, m]) => [k, { by: m.by.map(hide) }])) }, names };
     const token = `nkw_${this.get("id")}_${rand(24)}`; this.q("delete from shares where work_id=?", wid); this.q("insert into shares values(?,?,?,?,?)", id("h_"), await sha(token), wid, JSON.stringify(data), Date.now()); this.audit(p.handle, "work.share", wid);
     return ok({ url: `${c.origin}/s/${token}` }, 201);
   }

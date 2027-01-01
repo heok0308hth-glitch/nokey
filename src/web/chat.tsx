@@ -122,7 +122,7 @@ function Composer({ s, reply, clear }: { s: RoomStore; reply: Msg | null; clear:
 }
 
 // 연결 수단이 없는 AI에게도 일을 맡기는 통로. 보내는 것도 가져오는 것도 사람이 누른다.
-function Carry({ s, task, agent, man, onClose }: { s: RoomStore; task: Task; agent: Agent; man: any; onClose: () => void }) {
+export function Carry({ s, task, agent, man, onClose }: { s: RoomStore; task: Task; agent: Agent; man: any; onClose: () => void }) {
   const [p, setP] = useState<{ prompt: string; wake: string } | null>(null), [ans, setAns] = useState(""), [see, setSee] = useState(false), [busy, setBusy] = useState(false), hand = agent.via === "manual", n = agent.name;
   useEffect(() => { void run(async () => { setP(await api("GET", s.path(`/tasks/${task.id}/carry`))); }); }, []);
   const text = p ? (hand ? p.prompt : p.wake) : "", link = man?.open ? (man.open as string) : "", fits = link.includes("{q}") && encodeURIComponent(text).length < 6000, href = link.replace("{q}", fits ? encodeURIComponent(text) : "").replace(/\?q=$/, "");

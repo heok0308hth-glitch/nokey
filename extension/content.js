@@ -27,7 +27,8 @@
   }
   let jobChain = Promise.resolve();
   let picker = null;
-  let cancelFlag = false; // set by CANCEL_JOB (Auto-Pilot Emergency Stop)
+  let cancelFlag = false;
+  let cancelNo = 0; // set by CANCEL_JOB (Auto-Pilot Emergency Stop)
   // jobId → in-page job state kept after a timeout, so a retry only RE-READS the reply (never re-submits)
   const pendingJobs = new Map();
 
@@ -534,7 +535,8 @@
 
   // ------------------------------------------------------------------ main job
   async function runJob(job) {
-    cancelFlag = false;
+    cancelFlag = !!job && job.cancelNo !== undefined && job.cancelNo !== cancelNo; // stopped while it was still waiting in line
+    if (cancelFlag) return { ok: false, error: 'cancelled', elapsedMs: 0 };
     if (job && job.resume) return await resumeJob(job);
     const t0 = Date.now();
     const adapter = (job && job.adapter) || {};
@@ -632,7 +634,9 @@
     }
 
     // 5) submit
+    if (cancelFlag) return done({ ok: false, error: 'cancelled', elapsedMs: Date.now() - t0 });
     const ctx = { sel, adapter, healedSel, fallbackSel, heal, healSel };
+    const fromPath = location.pathname;
     let submitMode = await submitComposer(composer, ctx, false);
     dbg({ event: 'submitted', submitMode, baselineCount, probe: { ...heal } });
     const submittedAt = Date.now();
@@ -644,7 +648,7 @@
     const st = {
       jobId: String((job && job.jobId) || ''), prompt, normPrompt,
       adapter, adapterKey: adapter.healKey || adapter.adapterId || '', adapterId: adapter.adapterId || '',
-      sel, healedSel, fallbackSel, heal, healSel, hadHealed, composer, chosen, msgSel, baselineCount, baselineTexts,
+      sel, healedSel, fallbackSel, heal, healSel, hadHealed, composer, chosen, msgSel, baselineCount, baselineTexts, baselineEls: new WeakSet(baselineMsgs), fromPath, convPath: '',
       stabilizeMs, timeoutMs, pollMs, shortLimitMax, limitStableMs, limitRe, bannerRe, stopSels, limitBannerSels,
       submitMode, sentAt: submittedAt, lastText: '', stableSince: 0, sawStop: false, triedFallback: false, triedReselect: false,
       submittedAt, t0,
@@ -682,6 +686,11 @@
 
     while (Date.now() < deadline) {
       if (cancelFlag) return done({ ok: false, error: 'cancelled', partialText: st.lastText.slice(0, 400), elapsedMs: Date.now() - st.t0 });
+      // The first address change after sending is the site opening the new conversation. Any later one means
+      // the person moved to another conversation, whose text must not be taken as this task's reply.
+      const here = location.pathname;
+      if (here !== st.fromPath && (!st.convPath || (!st.lastText && Date.now() - st.submittedAt < 10000))) st.convPath = here;
+      if (here !== (st.convPath || st.fromPath)) return done({ ok: false, error: 'resume_unavailable', moved: true, elapsedMs: Date.now() - st.t0 });
       // a) visible limit banner
       for (const s of limitBannerSels) {
         for (const b of qsaSafe(s)) {
@@ -715,7 +724,8 @@
           dbg({ event: 'reselect', kind: alt.kind, baselineCount: st.baselineCount });
         }
       }
-      let newNodes = nodes.slice(st.baselineCount);
+      // Compare elements, not positions: sites that drop old messages from the page shift every index.
+      let newNodes = nodes.filter((n, i) => !st.baselineEls.has(n) && !(i < st.baselineCount && st.baselineTexts.has(elText(n).replace(/\s+/g, ' ').trim().slice(0, 160))));
       // heuristic sites often echo the prompt in its own bubble — drop that echo
       newNodes = newNodes.filter((n) => {
         const t = elText(n).replace(/\s+/g, ' ').trim();
@@ -770,7 +780,6 @@
   // earlier run. Never inserts or submits anything. If this page no longer has the job state
   // (tab reloaded, navigated, …) it answers resume_unavailable and the worker hands it to a person.
   async function resumeJob(job) {
-    cancelFlag = false;
     const id = String((job && job.jobId) || '');
     const t0 = Date.now();
     const st = pendingJobs.get(id);
@@ -801,7 +810,7 @@
       return;
     }
     if (msg.type === 'CANCEL_JOB') {
-      cancelFlag = true;
+      cancelNo++; cancelFlag = true;
       sendResponse({ ok: true, cancelling: true });
       return;
     }
@@ -810,7 +819,7 @@
       return;
     }
     if (msg.type === 'RUN_JOB') {
-      const job = msg.job || {};
+      const job = { ...(msg.job || {}), cancelNo };
       jobChain = jobChain
         .then(() => runJob(job))
         .catch((e) => ({ ok: false, error: 'script_error: ' + ((e && e.message) || String(e)) }));

@@ -1,5 +1,5 @@
 {
-  "when": "2026-12-29T09:50:58.607Z",
+  "when": "2027-01-01T10:07:42.121Z",
   "summary": {
     "total": 99,
     "passed": 99,
@@ -442,9 +442,9 @@
       "detail": ""
     },
     {
-      "name": "M2: version bumped to 2.1.0",
+      "name": "M2: version bumped to 2.2.0",
       "pass": true,
-      "detail": "2.1.0"
+      "detail": "2.2.0"
     },
     {
       "name": "M3: no catalog vendor names in extension runtime code (only adapters/registry.json)",

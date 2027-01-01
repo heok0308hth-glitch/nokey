@@ -1,8 +1,9 @@
 import { useEffect, useReducer } from "preact/hooks";
 import * as Y from "yjs";
+import type { Work } from "../shared/work";
 import { errText, lang, t } from "./i18n";
 
-export type Agent = { id: string; handle: string; name: string; role: string; freedom: string; via: string; manifest_id: string; provider: string; docs: string; status: string; enabled: boolean; pos: number; line: number; retry_at: number | null; last_seen: number | null; last_error: string | null; webhook: string | null; online: boolean | null };
+export type Agent = { id: string; handle: string; name: string; role: string; freedom: string; via: string; manifest_id: string; provider: string; docs: string; status: string; enabled: boolean; pos: number; line: number; retry_at: number | null; last_seen: number | null; last_error: string | null; webhook: string | null; online: boolean | null; model?: string | null };
 export type Msg = { seq: number; id: string; who: "human" | "ai" | "system"; handle: string; name: string; kind: string; body: string; refs: { type: string; value: string }[]; reply_to: string | null; task_id: string | null; verdict: string; meta: any; idem: string | null; created: number; local?: "sending" | "waiting" | "failed" };
 export type Task = { id: string; message_id: string; agent_id: string; status: string; reply_id: string | null; from_task: string | null; error: string | null; created: number; updated: number };
 export type Doc = { id: string; title: string; status: string; version: number; updated_by: string; updated: number };
@@ -20,7 +21,7 @@ const ls = { get(k: string) { try { return localStorage.getItem(k); } catch { re
 export { ls };
 
 export class RoomStore {
-  room: any = null; me: Member = null as any; members: Member[] = []; agents: Agent[] = []; docs: Doc[] = []; messages: Msg[] = []; tasks = new Map<string, Task>(); approvals: Approval[] = []; ledger: Fact[] = [];
+  room: any = null; me: Member = null as any; members: Member[] = []; agents: Agent[] = []; docs: Doc[] = []; messages: Msg[] = []; tasks = new Map<string, Task>(); approvals: Approval[] = []; ledger: Fact[] = []; works: Work[] = [];
   online: string[] = []; more = false; seq = 0; state: "loading" | "live" | "offline" | "gone" = "loading"; notice: any = null; streams = new Map<string, string>(); at = new Map<string, { name: string; doc: string; block: string }>();
   private ws: WebSocket | null = null; private subs = new Set<() => void>(); private tries = 0; private timer: any; private beat: any; private closed = false; private lastPong = 0; docLive = new Map<string, DocLive>();
   onReply: ((m: Msg) => void) | null = null;
@@ -34,7 +35,7 @@ export class RoomStore {
     try {
       const s = await api("GET", this.path());
       const keep = this.messages.filter((m) => m.local);
-      Object.assign(this, { room: s.room, me: s.me, members: s.members, agents: s.agents, docs: s.docs, messages: s.messages, approvals: s.approvals, ledger: s.ledger, online: s.online, more: s.more, seq: s.seq });
+      Object.assign(this, { room: s.room, me: s.me, members: s.members, agents: s.agents, docs: s.docs, messages: s.messages, approvals: s.approvals, ledger: s.ledger, works: s.works || [], online: s.online, more: s.more, seq: s.seq });
       this.tasks = new Map(s.tasks.map((x: Task) => [x.id, x]));
       const saved: Msg[] = keep.length ? keep : JSON.parse(ls.get("nk.out." + this.id) || "[]");
       this.messages.push(...saved.filter((m) => !this.messages.some((x) => x.idem === m.idem)));
@@ -79,9 +80,13 @@ export class RoomStore {
       case "doc": this.up(this.docs, x); break; case "doc.gone": this.docs = this.docs.filter((d) => d.id !== x.id); break;
       case "ledger": this.up(this.ledger, x); this.ledger.sort((a, b) => b.updated - a.updated); break; case "ledger.gone": this.ledger = this.ledger.filter((l) => l.id !== x.id); break;
       case "approval": if (x.status === "pending") this.up(this.approvals, x); else this.approvals = this.approvals.filter((a) => a.id !== x.id); break;
+      case "work": this.up(this.works, x); break;
       case "notice": this.notice = x; if (!replay) this.onReply?.({ who: "system", body: t("n_" + x.reason, { h: x.handle }) } as any); break;
     }
   }
+
+  // 누른 사람의 화면이 먼저 바뀌게 한다. 더 새 소식이 이미 와 있으면 그쪽을 남긴다.
+  takeWork(w: Work) { const old = this.works.find((x) => x.id === w.id); if (!old || old.updated <= w.updated) { this.up(this.works, w); this.bump(); } }
 
   // ───────── 보내기: 끊겨 있으면 이 기기에 두었다가 이어서 보낸다
   private saveOut() { const p = this.messages.filter((m) => m.local); ls.set("nk.out." + this.id, p.length ? JSON.stringify(p.slice(-50)) : null); }

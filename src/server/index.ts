@@ -40,7 +40,7 @@ async function body(req: Request, max: number): Promise<{ v?: any; no?: Res }> {
 }
 // 이름은 주소(?name=)나 머리글(X-Nokey-Name)로 댄다. 머리글에는 한글을 %로 바꿔 넣는다.
 const named = (req: Request, url: URL) => { const v = url.searchParams.get("name") || req.headers.get("X-Nokey-Name") || ""; try { return str(decodeURIComponent(v), 40); } catch { return str(v, 40); } };
-// 손님은 계정을 얼마든지 새로 만들 수 있어 기본 AI의 하루 몫은 네트워크마다 센다. 주소는 남기지 않고 날마다 바뀌는 지문만 쓴다.
+// 손님은 계정을 얼마든지 새로 만들 수 있어 기본 AI의 하루 몫은 네트워크마다 센다. 주소는 남기지 않고 달마다 바뀌는 지문만 쓴다.
 const net = async (req: Request) => (await sha([dayOf().slice(0, 7), req.headers.get("x-test-ip") || req.headers.get("CF-Connecting-IP") || "local", "free"].join("|"))).slice(0, 24);
 const sameOrigin = (req: Request) => req.headers.get("Origin") === new URL(req.url).origin;
 const bearer = (req: Request) => (req.headers.get("Authorization") || "").match(/^Bearer\s+(\S+)$/i)?.[1] || "";

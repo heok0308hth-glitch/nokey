@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "NOKEY Assist",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Put a NOKEY task into the AI tab you are looking at, or let Auto-Pilot drive the signed-in AI tabs you bind. One tap stops it.",
   "minimum_chrome_version": "116",
   "permissions": [

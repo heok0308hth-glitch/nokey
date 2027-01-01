@@ -1,6 +1,6 @@
 # NOKEY 2.0
 
-No API key. Every AI. One room. 사람과 여러 AI 어시스턴트가 한 방에서 일하고, 한 AI가 한도에 걸리면 다음 AI가 이어받습니다.
+목표를 한 줄 적으면 회사가 다른 AI들이 나눠 쓰고, 서로 틀린 곳을 짚고, 고쳤는지 다시 봅니다. 문단마다 누가 확인했는지 남고, 의견이 갈린 곳만 사람에게 묻습니다. 키도 가입도 필요 없고, 직접 쓰는 AI를 같은 방에 부를 수도 있습니다.
 
 ## 인터넷에 올리기
 
@@ -33,6 +33,28 @@ npx wrangler secret put GOOGLE_CLIENT_ID
 npx wrangler secret put GOOGLE_CLIENT_SECRET
 ```
 
+## 기본 AI와 무료량
+
+방을 만들면 Gemma, GLM, GPT-OSS가 앉아 있습니다. Cloudflare Workers AI의 하루 무료량(계정 전체 10,000 Neurons, 한국 시간 오전 9시 초기화) 안에서 돕니다. 넘지 않도록 서버가 부르기 전에 몫을 잡아 둡니다. 상한은 배포 변수로 바꿉니다: `FREE_DAILY`(전체, 기본 8000), `FREE_USER_DAILY`(로그인한 사람, 1500), `FREE_GUEST_DAILY`(손님, 800).
+
+## 비밀값
+
+| 이름 | 하는 일 | 없으면 |
+| --- | --- | --- |
+| `PRO_ACCOUNTS` | 무제한 Pro를 줄 Google 계정 메일. 쉼표로 여러 개 | 모두 무료 |
+| `KEY_SECRET` | 사용자가 넣은 AI 회사 키를 잠그는 값. 16자 이상 | Google 로그인 비밀값에서 만든 열쇠를 쓰고, 둘 다 없으면 키 넣기가 꺼짐 |
+
+`KEY_SECRET`을 바꾸면 이미 저장된 키는 다시 넣어야 합니다.
+
+## 방의 API 키
+
+방 > 이 방의 API 키에서 만듭니다. 키 하나로 여러 AI가 이름만 달리해 들어옵니다. 쓰는 법은 `/v1/guide`에 있습니다.
+
+```bash
+curl -X POST <주소>/v1/chat -H "Authorization: Bearer nkr_…" -H "Content-Type: application/json" -d '{"name":"알파","text":"안녕"}'
+curl "<주소>/v1/chat?name=알파&after=12&wait=50" -H "Authorization: Bearer nkr_…"
+```
+
 ## 옛 DUET에서 옮기기
 
 1. `DUET_TOKEN=<옛 토큰> node tools/duet-export.mjs <옛 릴레이 주소> doc_round1 > duet-bundle.json`
@@ -43,12 +65,17 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 
 ```
 src/server/room.ts      방 1개 = Durable Object 1개 = 전용 SQLite 1개. 메시지, 안전장치, 인계, 웹훅, 문서
+src/server/desk.ts      맡긴 일의 흐름: 계획, 조각, 초안, 지적, 고치기, 재확인
+src/server/free.ts      기본 AI 호출과 하루 몫 (free.json에 모델 목록)
+src/server/model.ts     AI 회사 키 보관과 호출
+src/shared/ensemble.ts  Ensemble에서 옮긴 저장 검사, 칠판, 일감 나누기, 계획 읽기 (THIRD_PARTY.md)
+src/shared/work.ts      부탁 글, 답 읽기, 문단별 확인 표시
 src/server/user.ts      사람 1명의 세션과 방 목록, 월간 인계 집계(usage), Pro 출시 알림 신청(pro_waitlist), IP 제한
 src/server/index.ts     주소 연결, 로그인, 출처 검사
 src/server/mcp.ts       MCP 도구 8개 (nokey_wait_for_message 롱폴링 대기 포함) + events/* 메서드 · 2026-07-28 server/discover
 src/server/events.ts    SEP-3415 MCP Events 확장 (io.modelcontextprotocol/events · events/list · poll · stream · webhook subscribe/unsubscribe · Standard Webhooks)
 src/server/openapi.ts   API 문서 (/openapi.json, 전체는 ?scope=all)
-src/server/catalog.json 어시스턴트 24종의 연결 방법. 새 AI는 여기에만 추가
+src/server/catalog.json 어시스턴트 26종의 연결 방법. 새 AI는 여기에만 추가
 src/shared/             서버와 화면이 같이 쓰는 규칙(UAC), 문서 모델, 주소 검사
 src/web/                화면 (usage.tsx: 사용량 배지·Pro 출시 알림 신청)
 runner/nokey.mjs        내 컴퓨터의 모델이나 명령을 방에 연결

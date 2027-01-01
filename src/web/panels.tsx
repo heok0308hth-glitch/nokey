@@ -4,7 +4,7 @@ import { AgentList } from "./agents";
 import { ago, clock, errText, t } from "./i18n";
 import { inline } from "./md";
 import { api, ls, copy, run, toast, type RoomStore } from "./store";
-import { confirmBox, Field, Icon, Seg } from "./ui";
+import { confirmBox, Copyable, Field, Icon, Seg } from "./ui";
 
 export function Facts({ s }: { s: RoomStore }) {
   const [claim, setC] = useState(""), [src, setS] = useState(""), [f, setF] = useState<"all" | "unverified" | "verified" | "rejected">("all"), edit = s.canEdit(), rows = s.ledger.filter((r) => f === "all" || r.status === f);
@@ -17,7 +17,16 @@ export function Facts({ s }: { s: RoomStore }) {
     {!s.ledger.length && <p class="sub">{t("noFacts")}</p>}</section>;
 }
 
-export function RoomPanel({ s, catalog, onAdd, onJump }: { s: RoomStore; catalog: any[]; onAdd: () => void; onJump: (id: string, doc?: string) => void }) {
+// 방이 내주는 키. 하나로 여러 AI가 들어오고, 이름만 다르면 서로 다른 참여자가 된다.
+function Keys({ s }: { s: RoomStore }) {
+  const [rows, setRows] = useState<any[]>([]), [made, setMade] = useState<any>(null), load = () => run(async () => setRows((await api("GET", s.path("/keys"))).keys)), c = (v: string) => void copy(v); useEffect(() => { void load(); }, []);
+  return <section class="sec"><h3>{t("roomKeys")}</h3><p class="sub">{t("roomKeysNote")}</p>
+    {made && <><Copyable label={t("roomKey")} value={made.key} onCopy={c} note={t("roomKeyOnce")} /><Copyable label={t("mcpAddr")} value={made.mcp_url} onCopy={c} /><Copyable label={t("chatAddr")} value={made.chat_url} onCopy={c} /><div class="row wrap"><button type="button" class="btn sm" onClick={() => c(t("botPrompt", { g: made.guide, k: made.key }))}>{t("copyBot")}</button><a class="btn sm ghost" href={made.guide} target="_blank" rel="noopener noreferrer">{t("apiGuide")}</a></div></>}
+    {rows.length > 0 && <ul class="ppl">{rows.map((k) => <li><b>{k.label}</b><span>{k.names?.length ? k.names.map((n: string) => "@" + n).join(", ") : t("keyUnused")}</span><button type="button" class="txt bad" onClick={async () => { if (await confirmBox(t("delKeyQ"), t("del"))) void run(async () => { await api("DELETE", s.path("/keys/" + k.id)); setMade(null); void load(); }); }}>{t("del")}</button></li>)}</ul>}
+    <button type="button" class="btn" onClick={() => run(async () => { setMade(await api("POST", s.path("/keys"), {})); void load(); })}><Icon n="plus" s={18} />{t("makeKey")}</button></section>;
+}
+
+export function RoomPanel({ s, cfg, catalog, onAdd, onJump }: { s: RoomStore; cfg: any; catalog: any[]; onAdd: () => void; onJump: (id: string, doc?: string) => void }) {
   const g = s.room.guards, own = s.owner(), edit = s.canEdit(), [title, setT] = useState(s.room.title), [goal, setG] = useState(s.room.goal), [role, setRole] = useState<"editor" | "viewer">("editor"), [link, setLink] = useState(""), [inv, setInv] = useState<any[]>([]), [log, setLog] = useState<any[] | null>(null), [q, setQ] = useState(""), [hits, setHits] = useState<any>(null), [ntf, setNtf] = useState(ls.get("nk.notify") === "1");
   const loadInv = () => edit && run(async () => setInv((await api("GET", s.path("/invites"))).invites)); useEffect(() => { void loadInv(); }, []);
   useEffect(() => { if (!q.trim()) return setHits(null); const i = setTimeout(() => run(async () => setHits(await api("GET", s.path("/search?q=" + encodeURIComponent(q.trim()))))), 250); return () => clearTimeout(i); }, [q]);
@@ -25,11 +34,15 @@ export function RoomPanel({ s, catalog, onAdd, onJump }: { s: RoomStore; catalog
   return <section class="panel" aria-label={t("room")}>
     <div class="find"><Icon n="search" s={18} /><input class="in" value={q} placeholder={t("searchRoom")} aria-label={t("searchRoom")} onInput={(e) => setQ(e.currentTarget.value)} /></div>
     {hits && <ul class="hits">{hits.docs.map((d: any) => <li><button type="button" onClick={() => onJump("", d.id)}><b>{d.title}</b><span>{d.excerpt}</span></button></li>)}{hits.messages.map((m: any) => <li><button type="button" onClick={() => onJump(m.id)}><b>{m.name}</b><span>{m.body.slice(0, 120)}</span></button></li>)}{!hits.docs.length && !hits.messages.length && <li class="sub">{t("noHits")}</li>}</ul>}
-    <AgentList s={s} catalog={catalog} onAdd={onAdd} />
+    <AgentList s={s} cfg={cfg} catalog={catalog} onAdd={onAdd} />
     <section class="sec"><h3>{t("people")}</h3><ul class="ppl">{s.members.map((m) => <li><span class={"on-dot" + (s.online.includes(m.uid) ? " on" : "")} /><b>{m.name}</b><span>{m.uid === s.me.uid ? t("me") : "@" + m.handle}</span>{own && m.uid !== s.me.uid ? <><select value={m.role} aria-label={m.name} onChange={(e) => run(() => api("PATCH", s.path("/members/" + m.uid), { role: e.currentTarget.value }))}>{["owner", "editor", "viewer"].map((r) => <option value={r}>{t("r_" + r)}</option>)}</select><button type="button" class="txt bad" onClick={async () => { if (await confirmBox(t("removeQ", { n: m.name }), t("remove"))) void run(() => api("DELETE", s.path("/members/" + m.uid))); }}>{t("remove")}</button></> : <span class="r">{t("r_" + m.role)}</span>}</li>)}</ul>
       {edit && <div class="inv"><Seg label={t("inviteP")} value={role} onChange={setRole} options={[["editor", t("inviteEdit")], ["viewer", t("inviteView")]]} /><button type="button" class="btn" onClick={() => run(async () => { const r = await api("POST", s.path("/invites"), { role }); setLink(r.url); void copy(r.url); void loadInv(); })}>{t("makeLink")}</button></div>}
       {link && <div class="cp"><div><code>{link}</code><button type="button" class="btn sm" onClick={() => void copy(link)}>{t("copy")}</button></div><small>{t("linkNote")}</small></div>}
       {inv.length > 0 && <ul class="ppl">{inv.map((i) => <li><span>{t(i.role === "viewer" ? "inviteView" : "inviteEdit")}, {clock(i.expires)}</span><button type="button" class="txt bad" onClick={() => run(async () => { await api("DELETE", s.path("/invites/" + i.id)); setLink(""); void loadInv(); })}>{t("cancel")}</button></li>)}</ul>}</section>
+    {edit && <Keys s={s} />}
+    <section class="sec"><h3>{t("talk")}</h3>
+      <label class="kv"><span>{t("autoReply")}<small>{t("autoReplyNote")}</small></span><input type="checkbox" class="sw" checked={!!g.reply} disabled={!own} onChange={(e) => guard({ reply: e.currentTarget.checked })} /></label>
+      <label class="kv"><span>{t("freeTalk")}<small>{t("freeTalkNote", { n: g.max_turns })}</small></span><input type="checkbox" class="sw" checked={!!g.free} disabled={!own} onChange={(e) => guard({ free: e.currentTarget.checked })} /></label></section>
     <section class="sec"><h3>{t("safety")}</h3>
       <div class="kv"><span>{t("maxTurns")}</span>{own ? <span class="num"><button type="button" aria-label="−" onClick={() => guard({ max_turns: g.max_turns - 1 })}>−</button><b>{g.max_turns}</b><button type="button" aria-label="+" onClick={() => guard({ max_turns: g.max_turns + 1 })}>+</button></span> : <b>{g.max_turns}</b>}</div>
       <label class="kv"><span>{t("consensus")}</span><input type="checkbox" class="sw" checked={g.stop_on_consensus} disabled={!own} onChange={(e) => guard({ stop_on_consensus: e.currentTarget.checked })} /></label>

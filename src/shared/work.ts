@@ -7,7 +7,7 @@ export { pickJson };
 export type StepKind = "plan" | "part" | "draft" | "review" | "revise" | "recheck" | "spot";
 export type Step = { id: string; kind: StepKind; agent: string; who: string; provider: string; status: "doing" | "done" | "failed"; task: string; tries: number; note?: string; error?: string; at: number; end?: number; only?: number[]; base?: string; part?: string; parts?: number; pid?: string; title?: string; out?: string };
 // open 지적됨 · fixed 고치고 확인받음 · kept 이유를 대고 유지, 지적한 쪽도 받아들임 · split 의견이 갈림 · claimed 고쳤다고 하나 재확인 못 받음 · ruled 사람이 정함
-export type Finding = { n: number; by: string[]; quote: string; problem: string; fix: string; state: "open" | "fixed" | "kept" | "split" | "claimed" | "ruled"; answer?: string; said?: "fix" | "keep"; why?: string; at?: string; ruled_by?: string };
+export type Finding = { n: number; by: string[]; quote: string; problem: string; fix: string; state: "open" | "fixed" | "kept" | "split" | "claimed" | "ruled"; answer?: string; said?: "fix" | "keep"; why?: string; at?: string; ruled_by?: string; ask?: boolean };
 export type Mark = { by: string[]; n?: number[] };
 export type Work = { id: string; message_id: string; goal: string; title: string; status: "doing" | "done" | "stuck" | "stopped"; reason?: string; doc_id?: string; writer: string; reviewers: string[]; steps: Step[]; findings: Finding[]; marks: Record<string, Mark>; center?: string; plan?: Plan; board?: Note[]; first?: string; created: number; updated: number };
 
@@ -53,7 +53,7 @@ export function reviewPrompt(goal: string, text: string, ko: boolean) {
 }
 export function revisePrompt(goal: string, text: string, fs: Finding[], ko: boolean, ruled = false) {
   return [`You wrote the document below. ${ruled ? "The person in charge decided these points must be fixed." : "Another company's AI raised the points below. Each may be right or wrong: fix the ones that are right, keep your text where the point is wrong and say why."}`, `\nRequest\n${goal}`, `\n${doc(text)}`,
-    `\nPoints\n${fs.map((f) => `${f.n}. "${f.quote}"\n   Problem: ${f.problem}\n   Suggestion: ${f.fix}`).join("\n")}`,
+    `\nPoints\n${fs.map((f) => (f.ask ? `${f.n}. ${f.quote ? `"${f.quote}"` : "(the whole document)"}\n   The person asks: ${f.problem}` : `${f.n}. "${f.quote}"\n   Problem: ${f.problem}\n   Suggestion: ${f.fix}`)).join("\n")}`,
     `\nOutput exactly two parts.\nANSWERS\nOne line per point: the number, then FIX or KEEP, then one sentence in ${LANG(ko)}. Example: 1: FIX changed the total to match the table\nDOCUMENT\nThe whole document again in Markdown. Change only what the points need and copy every other paragraph exactly.`].join("\n");
 }
 export function recheckPrompt(goal: string, text: string, fs: Finding[], ko: boolean) {
@@ -92,7 +92,7 @@ export function readFindings(v: any, text: string, max: number): { list: Omit<Fi
 export function readRevise(raw: string, fs: Finding[], was: string, cut = false): { text?: string; answers?: Map<number, { said: "fix" | "keep"; answer: string }>; bad?: string } {
   const t = String(raw || "").replace(/\r\n?/g, "\n").replace(/^```\w*\n|\n```$/g, ""), m = t.match(/^[ \t#*]*DOCUMENT[ \t*:]*$/im); if (!m) return { bad: cut ? "cut" : "format" };
   const text = unfence(t.slice(m.index! + m[0].length)), bad = badText(text, cut); if (bad) return { bad };
-  if (squash(text).length < squash(was).length * 0.5) return { bad: "cut" };
+  if (squash(text).length < squash(was).length * (fs.some((f) => f.ask) ? 0.1 : 0.5)) return { bad: "cut" };
   const answers = new Map<number, { said: "fix" | "keep"; answer: string }>();
   for (const l of t.slice(0, m.index).split("\n")) { const a = l.match(/^[\s\-*]*(\d+)\s*[:.)\-]+\s*\**(FIX(?:ED)?|KEEP|KEPT|고침|유지)\**\s*[:\-.,]?\s*(.*)$/i); if (a) answers.set(Number(a[1]), { said: /^(fix|고침)/i.test(a[2]) ? "fix" : "keep", answer: line(a[3], 300) }); }
   const bs = fromMarkdown(text);
@@ -109,5 +109,5 @@ export const titleOf = (text: string, goal: string) => line((fromMarkdown(text).
 export function receipt(w: Work, blocks: Partial<Block>[], ko: boolean, name: (h: string) => string): string {
   const seals = blocks.map((b) => sealOf(b, w)).filter((s) => s.state !== "skip"), c = (s: string) => seals.filter((x) => x.state === s).length, L = (k: string, e: string) => (ko ? k : e), st: Record<string, string> = { fixed: L("고침", "fixed"), kept: L("유지, 지적한 쪽도 동의", "kept, agreed"), split: L("의견 갈림", "unresolved"), claimed: L("고쳤으나 재확인 전", "changed, not rechecked"), ruled: L("사람이 정함", "decided by a person"), open: L("답 없음", "unanswered") };
   return ["---", L("## 확인 기록", "## Check record"), "", `- ${L("쓴 AI", "Written by")}: ${name(w.writer)}`, ...(w.steps.some((s) => s.kind === "part" && s.status === "done") ? [`- ${L("재료를 모은 AI", "Material from")}: ${[...new Set(w.steps.filter((s) => s.kind === "part" && s.status === "done").map((s) => name(s.who)))].join(", ")}`] : []), `- ${L("확인한 AI", "Checked by")}: ${w.reviewers.map(name).join(", ")}`, `- ${L(`문단 ${seals.length}개 중 확인됨 ${c("checked") + c("human")}, 의견 갈림 ${c("split")}, 확인 안 됨 ${c("none")}`, `${seals.length} passages: ${c("checked") + c("human")} checked, ${c("split")} unresolved, ${c("none")} not checked`)}`,
-    ...(w.findings.length ? ["", ...w.findings.map((f) => `${f.n}. ${f.problem} (${f.by.map(name).join(", ")} / ${st[f.state]})${f.answer ? ` ${f.answer}` : ""}`)] : [])].join("\n");
+    ...(w.findings.some((f) => !f.ask) ? ["", ...w.findings.filter((f) => !f.ask).map((f) => `${f.n}. ${f.problem} (${f.by.map(name).join(", ")} / ${st[f.state]})${f.answer ? ` ${f.answer}` : ""}`)] : [])].join("\n");
 }

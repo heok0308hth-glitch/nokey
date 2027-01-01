@@ -96,7 +96,7 @@ export class Desk {
   private seal(w: Work, text: string, who: string) { for (const b of fromMarkdown(text)) { const k = keyOf(b); if (k) { const m = (w.marks[k] ||= { by: [] }); if (!m.by.includes(who)) m.by.push(who); } } }
   private add1(w: Work, who: string, f: { quote: string; problem: string; fix: string }, state: Finding["state"]) {
     const same = w.findings.find((x) => x.state === state && x.quote.replace(/\s/g, "") === f.quote.replace(/\s/g, "")); if (same) { if (!same.by.includes(who)) { same.by.push(who); if (same.problem !== f.problem) same.problem = `${same.problem} / ${f.problem}`.slice(0, 600); } return; }
-    w.findings.push({ n: w.findings.length + 1, by: [who], ...f, state });
+    w.findings.push({ n: Math.max(0, ...w.findings.map((x) => x.n)) + 1, by: [who], ...f, state });
   }
   private read(w: Work, s: Step, a: Row, raw: string, cut: boolean): string | null {
     const now = s.base ?? this.text(w);
@@ -108,7 +108,7 @@ export class Desk {
       const fs = w.findings.filter((f) => s.only?.includes(f.n)), r = readRevise(raw, fs, now, cut); if (!r.text) return r.bad!;
       const was = this.h.blocks(w.doc_id!) || [], next = fromMarkdown(r.text), g = this.swap(w, next, a.handle); if (!g) return "format";
       for (const f of w.findings) if (f.at && g[f.at]) f.at = g[f.at];
-      for (const f of fs) { const x = r.answers!.get(f.n)!; f.said = x.said; f.answer = x.answer; f.state = "claimed"; const old = was.find((b) => plain(b).replace(/\s/g, "").includes(f.quote.replace(/\s/g, ""))); const k = old && keyOf(old); if (k) f.at = g[k] || k; }
+      for (const f of fs) { const x = r.answers!.get(f.n)!; f.said = x.said; f.answer = x.answer; f.state = "claimed"; const old = f.quote && was.find((b) => plain(b).replace(/\s/g, "").includes(f.quote.replace(/\s/g, ""))); const k = old && keyOf(old); if (k) f.at = g[k] || k; }
       return null;
     }
     const mine = w.findings.filter((f) => s.only?.includes(f.n)), r = readRecheck(raw, mine, now); if (!r) return "format";
@@ -136,9 +136,15 @@ export class Desk {
   private recheck(w: Work, only: number[]) {
     const now = this.text(w), by = new Map<string, number[]>(); for (const n of only) { const f = w.findings.find((x) => x.n === n)!; for (const h of f.by) by.set(h, [...(by.get(h) || []), n]); }
     // 둘이 같은 곳을 짚었으면 앞사람이 대표로 본다. 부를 수 없게 된 AI의 지적은 '재확인 전'으로 남는다.
-    const seen = new Set<number>(); let sent = false; for (const [h, ns] of by) { const a = this.h.one("select * from agents where handle=? and enabled=1", h), mine = ns.filter((n) => !seen.has(n)); if (!a || !mine.length) continue; mine.forEach((n) => seen.add(n)); sent = true; this.add((w = this.load(w.id)!), "recheck", a, { only: mine, base: now }); } if (!sent) this.finish(w);
+    const seen = new Set<number>(); let sent = false; for (const [h, ns] of by) { const a = this.h.one("select * from agents where handle=? and enabled=1", h), mine = ns.filter((n) => !seen.has(n)); if (!a || !mine.length) continue; mine.forEach((n) => seen.add(n)); sent = true; this.add((w = this.load(w.id)!), "recheck", a, { only: mine, base: now }); } if (sent) return;
+    // 사람이 부탁해 고친 곳은 지적한 AI가 없다. 바뀐 문단만 다른 회사 AI가 본다.
+    for (const f of w.findings) if (only.includes(f.n) && f.ruled_by) f.state = "ruled"; if (!this.spot(w)) this.finish(w);
   }
-  private finish(w: Work) { w.status = "done"; delete w.reason; for (const s of w.steps) { delete s.base; delete s.out; } for (const f of w.findings) if (f.state === "open") f.state = "split"; this.save(w); }
+  private spot(w: Work): boolean {
+    if (!(this.h.blocks(w.doc_id!) || []).some((x) => sealOf(x, w).state === "none")) return false; const wr = this.h.one("select * from agents where handle=?", w.writer), ok = (x: Row) => this.h.auto(x) && (!wr || this.other(x, wr));
+    const a = this.agents().find((x) => w.reviewers.includes(x.handle) && ok(x)) || this.agents().find(ok); if (!a) return false; w.status = "doing"; if (!w.reviewers.includes(a.handle)) w.reviewers.push(a.handle); this.add(w, "spot", a, { base: this.text(w) }); return true;
+  }
+  private finish(w: Work) { const lost = w.findings.some((f) => f.ask && f.state === "open"); w.findings = w.findings.filter((f) => !(f.ask && f.state === "open")); w.status = "done"; delete w.reason; if (lost) w.reason = "ask_failed"; for (const s of w.steps) { delete s.base; delete s.out; } for (const f of w.findings) if (f.state === "open") f.state = "split"; this.save(w); }
   private stuck(w: Work, why: string) { w.status = "stuck"; w.reason = why; this.save(w); }
 
   // 못 쓴 답은 한 번 더 시키고, 그래도 안 되면 다른 회사 AI에게 넘긴다. 확인 한 자리가 비어도 나머지 한 자리로 끝까지 간다.
@@ -173,10 +179,15 @@ export class Desk {
       if (b.action !== "fix") return err(400, "invalid_action", "action must be keep or fix"); if (this.list().some((x) => x.status === "doing")) return err(409, "work_busy", "Finish or stop the current work first");
       const a = this.h.one("select * from agents where handle=? and enabled=1", w.writer) || this.team().writer; if (!a) return err(409, "no_team", "No assistant can answer right now"); w.status = "doing"; f.state = "open"; this.add(w, "revise", a, { only: [f.n], base: this.text(w) }); return say();
     }
+    // 다 된 글에 말로 더 부탁한다. 쓴 AI가 고치고, 달라진 문단만 다른 회사 AI가 다시 본다.
+    if (what === "ask") {
+      const text = str(b.text, 1000), quote = str(b.quote, 300); if (text.length < 2) return err(400, "empty_goal", "Say what to change"); if (this.list().some((x) => x.status === "doing")) return err(409, "work_busy", "Finish or stop the current work first");
+      const a = this.agents().find((x) => x.handle === w.writer && this.h.auto(x)) || this.team().writer; if (!a) return err(409, "no_team", "No assistant can answer right now");
+      const f: Finding = { n: Math.max(0, ...w.findings.map((x) => x.n)) + 1, by: [handle], quote, problem: text, fix: "", state: "open", ruled_by: handle, ask: true }; w.findings.push(f); w.status = "doing"; delete w.reason; this.add(w, "revise", a, { only: [f.n], base: this.text(w) }); return say();
+    }
     if (what === "check") {
       const left = this.h.blocks(w.doc_id)!.filter((x) => sealOf(x, w).state === "none"); if (!left.length) return say(); if (this.list().some((x) => x.status === "doing")) return err(409, "work_busy", "Finish or stop the current work first");
-      const wr = this.h.one("select * from agents where handle=?", w.writer), a = this.agents().find((x) => w.reviewers.includes(x.handle) && this.h.auto(x)) || this.agents().find((x) => this.h.auto(x) && (!wr || this.other(x, wr))); if (!a) return err(409, "no_reviewer", "Checking needs an assistant from another company");
-      w.status = "doing"; if (!w.reviewers.includes(a.handle)) w.reviewers.push(a.handle); this.add(w, "spot", a, { base: this.text(w) }); return say();
+      if (!this.spot(w)) return err(409, "no_reviewer", "Checking needs an assistant from another company"); return say();
     }
     return err(404, "not_found", "Not found");
   }

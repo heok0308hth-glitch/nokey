@@ -1,3 +1,17 @@
+# 2027-01-01 판
+
+| 더한 것 | 확인한 방법 |
+| --- | --- |
+| 키 없이 답하는 기본 AI 셋, 하루 몫 제한 | `tests/work.mjs` (시험용 모델) |
+| 목표 한 줄에서 완성본까지, 문단별 확인 기록, 갈린 곳만 묻기, 말로 더 부탁하기, 보기 전용 공유 | `tests/work.mjs`, `tests/flow.mjs` |
+| Ensemble의 저장 검사, 칠판, 일감 나누기, 계획 읽기 | `tests/ensemble.mjs` |
+| 방의 API 키, AI 회사의 API 키 | `tests/work.mjs`, `tests/flow.mjs` |
+| 무제한 Pro, 예전 방 이어받기 | `tests/upgrade.mjs` |
+| 연결 끊기, 중복 인계, 오래된 승인, 웹훅 재전송 결함 | `tests/fixes.mjs`, `tests/webhook.mjs` |
+| 브라우저 도우미가 다른 대화의 글을 답으로 읽던 결함 | `tests/extension.mjs` |
+
+아직 확인하지 못한 것: 실제 Workers AI 모델의 답, 실제 AI 회사 키, 실제 폰 화면 배치(`tests/ui.mjs`는 Chrome이 필요). 배포 뒤 `node tools/compare.mjs <주소>`로 AI 하나가 쓴 글과 함께 쓴 글을 견줘 봅니다.
+
 # 완료 대조표 (2026-12-28)
 
 감사 문서 `NOKEY-FULL-AUDIT-AND-BLUEPRINT`의 항목과 이 저장소를 맞춰 본 표입니다. 검사는 모두 이 저장소의 `npm test`로 다시 돌릴 수 있습니다. 실제 인터넷 배포와 실제 AI 앱 연결은 아직 하지 않았습니다.

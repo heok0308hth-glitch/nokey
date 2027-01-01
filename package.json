@@ -1,19 +1,20 @@
 {
   "name": "nokey",
   "version": "2.0.0",
-  "description": "No API key. Every AI. One room.",
+  "description": "One line in. AIs split the work and check each other.",
   "scripts": {
     "build": "node build.mjs",
     "dev": "node build.mjs --dev && wrangler dev --local --var DEV_LOCAL:1",
     "deploy": "node build.mjs && wrangler deploy",
     "check": "tsc -p . && tsc -p tsconfig.web.json",
-    "test": "npm run check && node build.mjs && node tests/limit.mjs && node tests/ensemble.mjs && node tests/server.mjs && node tests/events.mjs && node tests/webhook.mjs && node tests/ctk.mjs && node tests/work.mjs && node tests/ui.mjs && node tests/load.mjs"
+    "test": "npm run check && node build.mjs && node tests/limit.mjs && node tests/ensemble.mjs && node tests/server.mjs && node tests/events.mjs && node tests/webhook.mjs && node tests/ctk.mjs && node tests/work.mjs && node tests/fixes.mjs && node tests/upgrade.mjs && node tests/extension.mjs && node tests/flow.mjs && node tests/ui.mjs && node tests/load.mjs"
   },
   "license": "UNLICENSED",
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261223.1",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
     "playwright-core": "^1.66.1",
     "typescript": "^7.1.2",
     "wrangler": "^4.177.0",
