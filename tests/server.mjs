@@ -141,7 +141,7 @@ try {
   check("인계 1회 뒤 소유자 usage: handoffs 1 · remaining 19 · soft false", pr3u1.handoffs === 1 && pr3u1.limit === 20 && pr3u1.remaining === 19 && pr3u1.soft_limit_reached === false, pr3u1);
   const pr3Dup = await U3.post(U3.R(`/tasks/${pr3LimTask.id}/handoff`), { to: pr3C.id });
   const pr3u2 = await pr3Usage();
-  check("같은 task 중복 handoff 호출 → handoff 는 처리되지만 handoffs 는 1 유지(멱등)", pr3Dup.status === 200 && pr3u2.handoffs === 1 && pr3u2.remaining === 19, { s: pr3Dup.status, h: pr3u2.handoffs });
+  check("이미 넘어간 task를 다시 넘기면 409, handoffs 는 1 유지", pr3Dup.status === 409 && pr3u2.handoffs === 1 && pr3u2.remaining === 19, { s: pr3Dup.status, h: pr3u2.handoffs });
   const pr3Other = new User("Other"); await pr3Other.room(); const pr3OtherUsage = (await pr3Other.get("/v1/me/usage")).body;
   check("다른 사용자 usage 는 0 그대로 (사용자별 격리)", pr3OtherUsage.handoffs === 0 && pr3OtherUsage.remaining === 20);
   const pr3Batch = async (i) => { const m = await U3.say(`@two 배치 작업 ${i}`); const t = await pr3TaskOf(m.id); return (await U3.post(U3.R(`/tasks/${t.id}/handoff`), { to: pr3C.id })).status; };
@@ -233,6 +233,7 @@ try {
   const postAns = await rc.callTool({ name: "nokey_post_message", arguments: { body: "답 왔습니다", task_id: wib.tasks[0].task_id } });
   check("답한 뒤 nokey_post_message 응답: pending_tasks 0 · next_action(대기 도구 안내) · _meta", postAns.structuredContent.pending_tasks === 0 && /nokey_wait_for_message/.test(postAns.structuredContent.next_action) && postAns._meta?.nokey?.pending_tasks === 0, { p: postAns.structuredContent.pending_tasks, m: postAns._meta });
   // ② 빈 방에서 대기 → 1초 뒤 새 메시지 → 즉시 깨움
+  const was = await agent(rq.token, "GET", "/wait?timeout_seconds=15"); check("기다리기 전에 올라온 안 읽은 글은 즉시 돌려준다", was.body.status === "message" && was.body.waited_ms < 300 && was.body.messages.length > 0, was.body.waited_ms);
   const wp = agent(rq.token, "GET", "/wait?timeout_seconds=15"); await sleep(1000); const tp = Date.now(); await RN.say("모두에게: 일정 확정"); const wres = await wp; const wakeMs = Date.now() - tp;
   check("대기 중 새 메시지 → 500ms 안에 깨어남 (status=message, woken=true)", wres.status === 200 && wres.body.status === "message" && wres.body.woken === true && wakeMs < 500 && wres.body.messages.some((m) => m.body.includes("일정 확정")), { wakeMs, waited_ms: wres.body.waited_ms });
   check("깨어난 응답 waited_ms ≈ 1000", wres.body.waited_ms >= 900 && wres.body.waited_ms < 2500, wres.body.waited_ms);

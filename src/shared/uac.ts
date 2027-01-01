@@ -4,7 +4,7 @@ import { safeUrl } from "./safe";
 
 export const KINDS = ["message", "proposal", "attack", "evidence", "decision", "question"] as const;
 export type Kind = (typeof KINDS)[number];
-export const TRANSPORTS = ["mcp", "rest", "webhook", "runner", "manual"] as const;
+export const TRANSPORTS = ["mcp", "rest", "webhook", "runner", "api", "manual"] as const;
 export type Transport = (typeof TRANSPORTS)[number];
 export const SIGNALS = ["http_429", "text", "usage_field", "reported", "silence"] as const;
 export type Signal = (typeof SIGNALS)[number];
@@ -65,8 +65,8 @@ export function parseReply(raw: string): { kind: Kind; body: string; refs: Ref[]
 
 const LIMIT_TEXT = [
   /usage limit/i, /limit reached/i, /reached (your|the|our) .{0,24}limit/i, /too many requests/i, /rate.?limit(ed| exceeded| reached)/i,
-  /message limit/i, /out of (free )?messages/i, /limit (will )?resets?/i, /quota (exceeded|reached|exhausted)/i, /insufficient.?quota/i,
-  /한도에 (도달|걸)/, /한도(를|가) (초과|모두|다)/, /사용량? 한도/, /메시지 한도/,
+  /message limit/i, /out of (free )?messages/i, /used up (all )?(your|the) .{0,16}(messages|requests|credits|quota)/i, /limit (will )?resets?/i, /quota (exceeded|reached|exhausted)/i, /insufficient.?quota/i,
+  /\bhit (your|the|our) .{0,24}limit/i, /한도에 (도달|걸)/, /한도(를|가) (초과|모두|다)/, /사용량? 한도/, /메시지 한도/,
 ];
 
 export function parseRetry(text: string, now: number): number | null {
@@ -85,21 +85,21 @@ export const LIMIT_CONFIDENCE = 0.7;
 // 한도 안내문은 읽는 사람에게 한도를 알리는 문장으로 시작하고, 그 뒤에는 재시도·초기화 안내만 이어진다.
 // 설명·인용·지시문("Return 429 too many requests…", "The message limit reached path triggers…")은 여기 걸리지 않는다.
 const LIMIT_NOTICE_START: RegExp[] = [
-  /^(?:(?:oops|sorry|whoops|error|warning|notice|alert)[\s,!.:-]*)?you(?:'ve| have|'re| are)?\s+(?:(?:now|just)\s+)?(?:reached|hit|exceeded|used up|run out of|ran out of|out of)\b/i,
+  /^(?:(?:oops|sorry|whoops|error|warning|notice|alert)[\s,!.:-]*)?you(?:'ve| have|'re| are)?\s+(?:(?:now|just)\s+)?(?:(?:reached|hit|exceeded|used up)\s+(?:your|the|our|all)\s+(?:[\w-]+\s+){0,5}(?:limits?|quota|allowance|messages|requests|credits)|(?:run out of|ran out of|out of)\s+(?:[\w-]+\s+){0,4}(?:messages|requests|credits|quota|usage))\b(?!\s+of\s+(?:what|how))/i,
   /^(?:your|the)\s+(?:[\w-]+\s+){0,4}(?:limit|quota|allowance)\s+(?:has been\s+|will\s+|is\s+)?(?:reached|exceeded|hit|resets?|reset|is up|up|used up|exhausted|expired)\b/i,
   /^(?:[\w-]+\s+){0,3}limit\s+(?:reached|exceeded|hit|resets?|will reset|is reached|is up)\b/i,
   /^(?:[\w-]+\s+){0,3}quota\s+(?:exceeded|reached|exhausted|used up)\b/i,
   /^too many requests\b/i,
   /^insufficient[_\s]?quota\b/i,
   /^rate\s?limit(?:ed| exceeded)\b/i,
-  /^(?:(?:죄송합니다|죄송하지만|안내|알림)[\s,.!:-]*)?(?:현재\s+)?(?:오늘의\s+|이번\s+(?:주|달|일)\s+|무료\s+)?(?:사용|메시지|요청|질문|크레딧)\s*한도(?:에|를|가|은|는)?\s*(?:도달|초과|소진|걸렸|모두|다\s*사용|다\s*썼)/,
+  /^(?:(?:죄송합니다|죄송하지만|안내|알림)[\s,.!:-]*)?(?:현재\s+)?(?:오늘의\s+|이번\s+(?:주|달|일)\s+|무료\s+(?:플랜\s+|요금제\s+)?|[A-Za-z][\w.-]*\s+){0,2}(?:(?:\d+\s*시간|주간|일일|하루|월간|플랜|요금제)\s*)?(?:사용량?|메시지|요청|질문|크레딧)?\s*한도(?:에|를|가|은|는)?\s*(?:도달|초과|소진|걸렸|모두|다\s*사용|다\s*썼)/,
   /^(?:한도에\s*(?:도달|걸렸)|한도를?\s*(?:초과|모두\s*사용|다\s*사용|소진)|한도가\s*(?:초과|소진))/,
   /^(?:오늘의\s+|무료\s+)?(?:메시지|질문|요청|크레딧)(?:를|을)?\s*(?:모두|다)\s*사용/,
 ];
-const LIMIT_NOTICE_NEXT_EN = /^(?:$|[\s]*[.!?,;:()—–·…-]|[\s]+(?:at|in|for|until|on|by|to|of|the|your|our|my|a|an|this|that|it|is|has|have|will|resets?|reset|please|try|wait|you|upgrade|again|after|and|or|now|free|today|tomorrow)\b)/i;
-const LIMIT_NOTICE_NEXT_KO = /^(?:$|[\s]*[.!?,;:()—–·…-]|[\s]*(?:했|하|됐|되었|입니다|습니다|어요|예요|이에요|다시|기다|후|뒤|까지|초기화|잠시|내일|모레|오늘|사용|썼|초과|도달|소진|걸렸))/;
+const LIMIT_NOTICE_NEXT_EN = /^(?:$|[\s]*[.!?,;:()—–·∙…-]|[\s]+(?:at|in|for|per|until|on|by|to|of|the|your|our|my|a|an|this|that|it|is|has|have|will|resets?|reset|please|try|wait|you|upgrade|again|after|and|or|now|free|today|tomorrow)\b)/i;
+const LIMIT_NOTICE_NEXT_KO = /^(?:$|[\s]*[.!?,;:()—–·∙…-]|[\s]*(?:했|하|됐|되었|입니다|습니다|어요|예요|이에요|다시|기다|후|뒤|까지|초기화|잠시|내일|모레|오늘|사용|썼|초과|도달|소진|걸렸))/;
 // 한도를 설명하거나 가르치는 말이 있으면 안내문이 아니라 한도를 다룬 답이다.
-const LIMIT_NOTICE_PROSE = /\b(when|if|because|means|refers? to|for example|e\.g\.|such as|returns?|responds? with|header|status code|api|endpoint|example|explain)\b|(하면|한다면|할\s*때|했을\s*때|될\s*때|하는\s*때|경우|때문|이란|라는\s*뜻|예를\s*들면|반환|헤더|상태\s*코드|설명|예시|의미)/i;
+const LIMIT_NOTICE_PROSE = /\b(up to you|when|if|because|means|refers? to|for example|e\.g\.|such as|returns?|responds? with|header|status code|api|endpoint|example|explain)\b|(하면|한다면|할\s*때|했을\s*때|될\s*때|하는\s*때|경우|때문|이란|라는\s*뜻|예를\s*들면|반환|헤더|상태\s*코드|설명|예시|의미|라는|문구|넣으세요)/i;
 
 function noticeShaped(t: string): boolean {
   if (t.length > 240 || LIMIT_NOTICE_PROSE.test(t)) return false;
@@ -132,7 +132,7 @@ export function detectLimit(text: string, now: number): Limit | null {
   const explicit = explicitLimit(t);
   if (!explicit && !LIMIT_TEXT.some((r) => r.test(t))) return null;
   const retry = parseRetry(t, now);
-  const base = { signal: "text" as Signal, reason: t.slice(0, 200), retry_at: retry ?? now + 36e5, estimated: retry === null };
+  const base = { signal: "text" as Signal, reason: t.slice(0, 200), retry_at: Math.min(retry ?? now + 36e5, now + 31 * 864e5), estimated: retry === null };
   const notice = noticeShaped(t);
   if (!explicit && !notice) return { ...base, confidence: 0.4 };
   return { ...base, confidence: retry !== null ? 0.95 : explicit ? 0.9 : 0.85 };
@@ -157,7 +157,7 @@ export function estimateTokens(s: string): number {
   return Math.max(1, Math.ceil(ascii / 4 + wide / 1.4));
 }
 
-export type Route = { via: Transport; status: "experimental" | "manual"; note: { en: string; ko: string }; setup?: { en: string[]; ko: string[] }; open?: string };
+export type Route = { via: Transport; status: "experimental" | "manual"; note: { en: string; ko: string }; setup?: { en: string[]; ko: string[] }; open?: string; api?: { base: string; format: "chat" | "messages"; auth?: string; headers?: Record<string, string>; models?: string[]; keys?: string } };
 export type Manifest = {
   uac: "assistant/v1"; id: string; name: string; handle: string; provider: string; search: string[]; always_on: boolean;
   capabilities: { tools: boolean; multi_turn: boolean; attachments: boolean; stream: boolean }; open?: string; routes: Route[]; checked?: string;
@@ -181,9 +181,10 @@ export function validateManifest(m: any): string[] {
     need(r?.note?.en && r?.note?.ko, `route.note:${r?.via}`);
     if (r?.via === "mcp") need(m?.capabilities?.tools, "mcp needs capabilities.tools");
     if (r?.via === "manual") need(r?.status === "manual", "manual route must be labelled manual");
+    if (r?.via === "api") { need(["chat", "messages"].includes(r?.api?.format), "api.format"); need(r?.api?.base === "" || (/^https:/.test(r?.api?.base || "") && safeUrl(r.api.base)), "api.base"); if (r?.api?.keys) need(/^https:/.test(r.api.keys) && safeUrl(r.api.keys), "api.keys"); }
     if (r?.open) need(safeUrl(String(r.open).replace("{q}", "x")), "route.open");
   }
   if (m?.open) need(/^https:/.test(m.open) && safeUrl(m.open.replace("{q}", "x")), "open");
-  need(!/(sk-|nka_|bearer\s+[a-z0-9]{16})/i.test(JSON.stringify(m || {})), "secret-like value");
+  need(!/(sk-|nka_|nkr_|bearer\s+[a-z0-9]{16})/i.test(JSON.stringify(m || {})), "secret-like value");
   return e;
 }

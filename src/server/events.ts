@@ -2,7 +2,8 @@
 // 명세: https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx
 // 확장은 프로토콜 개정 2026-07-28 부터 정의된다(요청별 _meta · server/discover · 확장 능력 협상).
 // 이 서버는 2026-07-28(현대)과 2025-11-25 이전(레거시 initialize)을 함께 지원한다.
-import { KINDS } from "../shared/uac";
+import { KINDS as SAY } from "../shared/uac";
+const KINDS = [...SAY, "handoff"] as const; // 방에는 인계 기록(handoff)도 글로 남는다
 
 export const EVENTS_EXT = "io.modelcontextprotocol/events";
 export const MODERN_VERSION = "2026-07-28";

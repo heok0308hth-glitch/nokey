@@ -1,6 +1,6 @@
 {
  "suite": "uac-ctk/v1",
- "ran": "2026-12-29",
+ "ran": "2027-01-01",
  "results": {
   "claude-duet": {
    "L0": true,
